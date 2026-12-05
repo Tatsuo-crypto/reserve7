@@ -1,3 +1,4 @@
+BEGIN;
 -- Cancelled reservations are kept separately so existing calendars, usage counts,
 -- reminders and availability queries continue to include active bookings only.
 CREATE TABLE IF NOT EXISTS public.reservation_cancellations (
@@ -74,7 +75,7 @@ BEGIN
     a.snapshot || jsonb_build_object('id', new_id, 'external_event_id', NULL,
       'google_calendar_event_id', NULL, 'trainer_external_event_id', NULL,
       'calendar_sync_status', 'pending', 'calendar_sync_action', 'create',
-      'calendar_sync_error', NULL, 'calendar_sync_attempted_at', NULL,
+      'calendar_sync_error', NULL, 'calendar_sync_attempted_at', NULL, 'calendar_synced_at', NULL,
       'updated_at', now()));
   INSERT INTO public.reservations SELECT r.*;
   UPDATE public.reservation_cancellations SET restored_at = now(), restored_by = p_actor,
@@ -85,3 +86,5 @@ REVOKE ALL ON FUNCTION public.cancel_reservation_recoverably(uuid,text) FROM PUB
 REVOKE ALL ON FUNCTION public.restore_cancelled_reservation(uuid,text,text) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.cancel_reservation_recoverably(uuid,text) TO service_role;
 GRANT EXECUTE ON FUNCTION public.restore_cancelled_reservation(uuid,text,text) TO service_role;
+
+COMMIT;
