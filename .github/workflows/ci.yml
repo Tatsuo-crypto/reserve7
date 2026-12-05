@@ -11,6 +11,7 @@ jobs:
     runs-on: ubuntu-24.04
     env:
       NEXT_PUBLIC_SUPABASE_URL: http://localhost:54321
+      NEXT_PUBLIC_SUPABASE_ANON_KEY: dummy_anon
       SUPABASE_URL: http://localhost:54321
       SUPABASE_ANON_KEY: dummy_anon
       SUPABASE_SERVICE_ROLE_KEY: dummy
