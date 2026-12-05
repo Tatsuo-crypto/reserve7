@@ -6,6 +6,7 @@ CREATE TABLE IF NOT EXISTS public.reservation_cancellations (
   reservation_id uuid NOT NULL UNIQUE,
   calendar_id text NOT NULL,
   snapshot jsonb NOT NULL,
+  reminder_snapshot jsonb NOT NULL DEFAULT '[]'::jsonb,
   cancelled_at timestamptz NOT NULL DEFAULT now(),
   cancelled_by text NOT NULL,
   restored_at timestamptz,
@@ -28,11 +29,15 @@ BEGIN
     IF archive_id IS NULL THEN RAISE EXCEPTION '予約が見つかりません'; END IF;
     RETURN archive_id;
   END IF;
+  IF EXISTS (SELECT 1 FROM public.training_sessions WHERE reservation_id = r.id) THEN
+    RAISE EXCEPTION 'トレーニング記録のある予約はキャンセルできません';
+  END IF;
   IF to_jsonb(r)->>'calendar_sync_status' = 'processing' THEN
     RAISE EXCEPTION 'カレンダー同期中です。完了後にキャンセルしてください';
   END IF;
-  INSERT INTO public.reservation_cancellations(reservation_id, calendar_id, snapshot, cancelled_by)
-    VALUES(r.id, r.calendar_id, to_jsonb(r), p_actor) RETURNING id INTO archive_id;
+  INSERT INTO public.reservation_cancellations(reservation_id, calendar_id, snapshot, reminder_snapshot, cancelled_by)
+    VALUES(r.id, r.calendar_id, to_jsonb(r),
+      COALESCE((SELECT jsonb_agg(to_jsonb(m)) FROM public.reservation_reminders m WHERE reservation_id = r.id), '[]'::jsonb), p_actor) RETURNING id INTO archive_id;
   DELETE FROM public.reservations WHERE id = r.id;
   RETURN archive_id;
 END $$;
@@ -78,6 +83,10 @@ BEGIN
       'calendar_sync_error', NULL, 'calendar_sync_attempted_at', NULL, 'calendar_synced_at', NULL,
       'updated_at', now()));
   INSERT INTO public.reservations SELECT r.*;
+  INSERT INTO public.reservation_reminders
+    SELECT m.* FROM jsonb_populate_recordset(NULL::public.reservation_reminders,
+      COALESCE((SELECT jsonb_agg(item || jsonb_build_object('reservation_id', new_id))
+        FROM jsonb_array_elements(a.reminder_snapshot) item), '[]'::jsonb)) m;
   UPDATE public.reservation_cancellations SET restored_at = now(), restored_by = p_actor,
     restored_reservation_id = new_id WHERE id = a.id;
   RETURN new_id;

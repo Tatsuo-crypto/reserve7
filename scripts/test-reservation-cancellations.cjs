@@ -10,11 +10,16 @@ async function main() {
       notes text, external_event_id text, trainer_external_event_id text, calendar_sync_status text,
       calendar_sync_action text, calendar_sync_error text, calendar_sync_attempted_at timestamptz, updated_at timestamptz);
     CREATE TABLE blocked_times(id uuid PRIMARY KEY DEFAULT gen_random_uuid(),calendar_id text,start_time timestamptz,end_time timestamptz);`)
+  await db.exec("CREATE TABLE training_sessions(id uuid PRIMARY KEY DEFAULT gen_random_uuid(), reservation_id uuid REFERENCES reservations(id) ON DELETE SET NULL); CREATE TABLE reservation_reminders(id uuid PRIMARY KEY DEFAULT gen_random_uuid(), reservation_id uuid REFERENCES reservations(id) ON DELETE CASCADE, sent_date date, sent_at timestamptz DEFAULT now());")
   await db.exec("CREATE TABLE reservation_calendar_sync_jobs(action text,status text,payload jsonb);")
   await db.exec(fs.readFileSync('supabase/migrations/20261205_recoverable_reservation_cancellations.sql','utf8'))
   const row = (await db.query(`INSERT INTO reservations(calendar_id,title,start_time,end_time,notes,external_event_id)
     VALUES('store-a','テスト予約',now()+interval '2 days',now()+interval '2 days 1 hour','元のメモ','old-event') RETURNING *`)).rows[0]
   const cancel = () => db.query('SELECT cancel_reservation_recoverably($1,$2) AS id',[row.id,'admin'])
+  await db.query('INSERT INTO training_sessions(reservation_id) VALUES($1)',[row.id])
+  await assert.rejects(cancel(), /トレーニング記録/)
+  await db.exec('DELETE FROM training_sessions')
+  await db.query('INSERT INTO reservation_reminders(reservation_id,sent_date) VALUES($1,CURRENT_DATE)',[row.id])
   const archive = (await cancel()).rows[0].id
   assert.equal((await cancel()).rows[0].id, archive, 'duplicate cancellation is idempotent')
   assert.equal((await db.query('SELECT count(*)::int n FROM reservations')).rows[0].n,0)
@@ -37,6 +42,7 @@ async function main() {
   assert.equal(active[0].external_event_id,null)
   assert.equal(active[0].calendar_sync_status,'pending')
   assert.equal(active[0].notes,row.notes)
+  assert.equal((await db.query('SELECT reservation_id FROM reservation_reminders')).rows[0].reservation_id,restored)
   assert.equal((await db.query('SELECT count(*)::int n FROM reservation_cancellations WHERE restored_at IS NULL')).rows[0].n,0)
   // Archive failure must not erase a live reservation.
   await db.exec("CREATE FUNCTION reject_archive() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'archive unavailable'; END $$; CREATE TRIGGER reject_archive BEFORE INSERT ON reservation_cancellations FOR EACH ROW EXECUTE FUNCTION reject_archive();")
