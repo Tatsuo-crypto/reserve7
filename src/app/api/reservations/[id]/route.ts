@@ -231,10 +231,10 @@ export async function DELETE(
 
       // Delete the reservation (1件)
       console.log('🗄️ Deleting from database...')
-      const { error: deleteError } = await supabaseAdmin
-        .from('reservations')
-        .delete()
-        .eq('id', reservationId)
+      const { error: deleteError } = await supabaseAdmin.rpc('cancel_reservation_recoverably', {
+        p_id: reservationId,
+        p_actor: user.email || user.id,
+      })
 
       if (deleteError) {
         console.error('❌ Reservation deletion error:', deleteError)

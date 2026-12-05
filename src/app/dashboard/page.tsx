@@ -127,6 +127,7 @@ const AdminDashboard = () => {
           <div className="animate-slideUp -mt-4 sm:-mt-2">
             {/* 月表示/タイムライン表示それぞれが自前で角丸・枠線を持つため、
                 ここではoverflow-hiddenを付けない(付けるとposition:stickyなヘッダーが機能しなくなる) */}
+            <div className="mb-3 flex justify-end px-4"><Link href="/admin/reservations/cancelled" className="text-sm text-text-secondary hover:text-text-primary">キャンセル済み</Link></div>
             <CalendarView key={searchParams.get('_t') || 'initial'} />
           </div>
         )}
