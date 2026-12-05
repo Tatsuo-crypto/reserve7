@@ -137,7 +137,7 @@ function AdminReservationsContent() {
     console.log('🔴 [DEBUG] handleDeleteReservation called with ID:', reservationId);
     // alert(`[DEBUG] 削除処理開始\nID: ${reservationId}`);
 
-    if (!confirm('この予約を削除してもよろしいですか？')) {
+    if (!confirm(reservations.find(r => r.id === reservationId)?.title === '研修' ? '研修を削除します。この操作は取り消せません。' : '予約をキャンセルしますか？履歴に残り、管理者はキャンセル済み一覧から復元できます。')) {
       console.log('🔴 [DEBUG] User cancelled');
       return;
     }
@@ -622,7 +622,7 @@ function AdminReservationsContent() {
                     }}
                     className="px-4 py-2 bg-red-600 text-white rounded-lg hover:bg-red-700 transition-colors"
                   >
-                    削除
+                    {editingReservation?.title === '研修' ? '削除' : '予約をキャンセル'}
                   </Button>
                   <div className="flex space-x-3">
                     <Button

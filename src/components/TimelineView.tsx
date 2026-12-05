@@ -868,7 +868,7 @@ export default function TimelineView({ selectedDate, events, shifts = [], templa
                       onClick={handleDeleteReservation}
                       className="px-4 py-2 bg-red-600 text-white rounded-lg hover:bg-red-700 transition-colors"
                     >
-                      削除
+                      {editingReservation?.type === 'training' ? '削除' : '予約をキャンセル'}
                     </Button>
                   </div>
                   <div className="flex space-x-3">
@@ -905,8 +905,8 @@ export default function TimelineView({ selectedDate, events, shifts = [], templa
               <div className="mx-auto flex items-center justify-center h-14 w-14 rounded-full bg-red-500/15 mb-4">
                 <Icon name="trash" size={28} className="text-red-700" />
               </div>
-              <h3 className="text-xl font-semibold text-text-primary mb-2">予約を削除しますか？</h3>
-              <p className="text-sm text-text-secondary mb-6">この操作は取り消せません。</p>
+              <h3 className="text-xl font-semibold text-text-primary mb-2">{editingReservation?.type === 'training' ? '研修を削除しますか？' : '予約をキャンセルしますか？'}</h3>
+              <p className="text-sm text-text-secondary mb-6">{editingReservation?.type === 'training' ? 'この操作は取り消せません。' : '履歴に残ります。管理者は「キャンセル済み」から復元できます。'}</p>
               <div className="flex justify-center space-x-3 w-full">
                 <Button
                   type="button"
@@ -924,7 +924,7 @@ export default function TimelineView({ selectedDate, events, shifts = [], templa
                   onClick={executeDeleteReservation}
                   className="flex-1 px-4 py-3 bg-red-600 text-white rounded-2xl hover:bg-red-700 transition-colors font-normal shadow-sm"
                 >
-                  削除する
+                  {editingReservation?.type === 'training' ? '削除する' : 'キャンセルを確定'}
                 </Button>
               </div>
             </div>
