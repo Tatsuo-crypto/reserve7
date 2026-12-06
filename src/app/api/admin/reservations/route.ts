@@ -8,6 +8,8 @@ import { sendTrainerNotification, sendClientNotification } from '@/lib/email'
 import { sendPushNotificationToUser } from '@/lib/push'
 import { runBackgroundTask } from '@/lib/background-task'
 import { createReservationCalendarEvent, markCalendarCreatePending } from '@/lib/reservation-calendar-sync'
+import { findBookingStore, findTrainerBookingConflict } from '@/lib/booking-store'
+import { getReservationStoreName } from '@/lib/reservation-store'
 
 export async function POST(request: NextRequest) {
   try {
@@ -60,11 +62,22 @@ export async function POST(request: NextRequest) {
     const body = await request.json()
 
     // Validate input
-    const { clientId, startTime, duration, notes, skipShiftCheck } = body
+    const { clientId, startTime, duration, notes } = body
     let trainerId = body.trainerId || null
 
-    // Use calendarId for reservations (email format)
-    const calendarId = (user as any).calendarId || user.storeId
+    const selectedStore = await findBookingStore((user as any).isTrainer
+      ? (body.storeId || body.calendarId || user.storeId)
+      : user.storeId)
+    if (!selectedStore) {
+      return NextResponse.json({ error: '予約先の店舗が見つかりません' }, { status: 400 })
+    }
+    if (!(user as any).isTrainer && (body.storeId || body.calendarId)) {
+      const submittedStore = await findBookingStore(body.storeId || body.calendarId)
+      if (submittedStore?.id !== selectedStore.id) {
+        return NextResponse.json({ error: '店舗が切り替わっています。画面を再読み込みして予約してください。' }, { status: 409 })
+      }
+    }
+    const calendarId = selectedStore.calendar_id
 
     if (!clientId || !startTime || !duration) {
       return NextResponse.json(
@@ -76,6 +89,9 @@ export async function POST(request: NextRequest) {
     // Calculate end time from duration
     const startDateTime = new Date(startTime)
     const endDateTime = new Date(startDateTime.getTime() + duration * 60 * 1000)
+    if (!Number.isFinite(Number(duration)) || Number(duration) <= 0 || isNaN(startDateTime.getTime()) || isNaN(endDateTime.getTime())) {
+      return NextResponse.json({ error: '予約日時と時間を確認してください' }, { status: 400 })
+    }
 
     // Handle blocked time vs trial vs regular reservation
     let clientUser = null
@@ -124,6 +140,17 @@ export async function POST(request: NextRequest) {
       }
 
       clientUser = fetchedUser
+      if (fetchedUser.store_id !== selectedStore.id && fetchedUser.store_id !== calendarId) {
+        const { data: sharedMember, error: sharedError } = await supabaseAdmin
+          .from('users')
+          .select('id')
+          .eq('id', clientId)
+          .contains('shared_calendar_store_ids', [selectedStore.id])
+          .maybeSingle()
+        if (sharedError || !sharedMember) {
+          return NextResponse.json({ error: '選択中の店舗の会員を選んでください' }, { status: 400 })
+        }
+      }
       // Generate title based on chronological order
       generatedTitle = await generateReservationTitle(
         clientUser.id,
@@ -204,20 +231,34 @@ export async function POST(request: NextRequest) {
     if (clientId !== 'BLOCKED' && clientId !== 'TRAINING') {
       try {
         // 1. Get all active trainers for this store (use UUID storeId, not email calendarId)
-        const storeUUID = user.storeId
+        const storeUUID = selectedStore.id
         console.log('🔍 Shift check - storeUUID:', storeUUID)
-        const { data: trainers, error: trainersError } = await supabaseAdmin
+        let trainerQuery = supabaseAdmin
           .from('trainers')
           .select('id')
-          .eq('store_id', storeUUID)
           .eq('status', 'active')
-
-        const isTrainerAuth = !!(user as any).isTrainer
+        trainerQuery = trainerId ? trainerQuery.eq('id', trainerId) : trainerQuery.eq('store_id', storeUUID)
+        const { data: trainers, error: trainersError } = await trainerQuery
 
         if (trainersError) {
           console.error('Error fetching trainers for shift check:', trainersError)
+          return NextResponse.json(
+            { error: 'トレーナーのシフトを確認できないため、予約を作成できません。時間を置いて再度お試しください。' },
+            { status: 503 }
+          )
         } else if (trainers && trainers.length > 0) {
           const trainerIds = trainers.map(t => t.id)
+
+          // 指定されたトレーナーがいる場合は、そのトレーナー本人のシフトだけを確認する。
+          // 指定がない場合は、店舗のいずれかのトレーナーが対応可能である必要がある。
+          const candidateTrainerIds = trainerId ? [trainerId] : trainerIds
+          const hasActiveCandidate = candidateTrainerIds.every(id => trainerIds.includes(id))
+          if (!hasActiveCandidate) {
+            return NextResponse.json(
+              { error: '指定されたトレーナーは現在予約を受け付けていません。' },
+              { status: 409 }
+            )
+          }
 
           // --- Compute JST-based day of week and time strings for template comparison ---
           const jstOffset = 9 * 60 * 60 * 1000
@@ -233,12 +274,20 @@ export async function POST(request: NextRequest) {
           const { data: shifts, error: shiftsError } = await supabaseAdmin
             .from('trainer_shifts')
             .select('id, trainer_id')
-            .in('trainer_id', trainerIds)
+            .in('trainer_id', candidateTrainerIds)
             .lte('start_time', startDateTime.toISOString())
             .gte('end_time', endDateTime.toISOString())
             .limit(1)
 
-          if (!shiftsError && shifts && shifts.length > 0) {
+          if (shiftsError) {
+            console.error('Error checking trainer shifts:', shiftsError)
+            return NextResponse.json(
+              { error: 'トレーナーのシフトを確認できないため、予約を作成できません。時間を置いて再度お試しください。' },
+              { status: 503 }
+            )
+          }
+
+          if (shifts && shifts.length > 0) {
             if (!trainerId) {
               trainerId = shifts[0].trainer_id
               console.log('Auto-assigned trainerId from shift:', trainerId)
@@ -248,12 +297,15 @@ export async function POST(request: NextRequest) {
             const { data: templates } = await supabaseAdmin
               .from('trainer_shift_templates')
               .select('id, trainer_id, day_of_week, start_time, end_time')
-              .in('trainer_id', trainerIds)
+              .in('trainer_id', candidateTrainerIds)
               .eq('day_of_week', dayOfWeekJst)
 
-            const matchingTemplate = templates && templates.find(t =>
-              t.start_time <= startHHMM && t.end_time >= endHHMM
-            )
+            const matchingTemplate = templates && templates.find(t => {
+              // DBのtime型は「09:00:00」、予約側は「09:00」になるため、分までにそろえて比較する。
+              const templateStart = String(t.start_time).slice(0, 5)
+              const templateEnd = String(t.end_time).slice(0, 5)
+              return templateStart <= startHHMM && templateEnd >= endHHMM
+            })
 
             if (matchingTemplate) {
               console.log('Template shift covers this time. Template:', matchingTemplate)
@@ -262,14 +314,25 @@ export async function POST(request: NextRequest) {
                 console.log('Auto-assigned trainerId from template:', trainerId)
               }
             } else {
-              // シフトもテンプレートも見つからない場合でも予約は通過させる
-              // (タイムライン上での視覚的なシフト表示で制御する方針)
-              console.log(`No shift/template found for this time - allowing reservation anyway (isTrainerAuth: ${isTrainerAuth})`)
+              console.log('No shift/template found for this time - rejecting reservation')
+              return NextResponse.json(
+                { error: 'この時間帯はトレーナーのシフト外のため予約できません。シフト内の時間を選択してください。' },
+                { status: 409 }
+              )
             }
           }
+        } else {
+          return NextResponse.json(
+            { error: 'この店舗に予約可能なトレーナーのシフトがありません。' },
+            { status: 409 }
+          )
         }
       } catch (error) {
         console.error('Shift availability check failed:', error)
+        return NextResponse.json(
+          { error: 'トレーナーのシフト確認に失敗したため、予約を作成できません。' },
+          { status: 503 }
+        )
       }
     }
 
@@ -279,9 +342,17 @@ export async function POST(request: NextRequest) {
         .from('trainers')
         .select('id, full_name, email, google_calendar_id')
         .eq('id', trainerId)
+        .eq('status', 'active')
         .single()
 
-      if (!trainerErr && trainerInfo) {
+      if (trainerErr || !trainerInfo) {
+        return NextResponse.json({ error: '選択したトレーナーは現在予約を受け付けていません' }, { status: 409 })
+      }
+      const conflict = clientId === 'BLOCKED' ? null : await findTrainerBookingConflict(trainerId, startDateTime.toISOString(), endDateTime.toISOString())
+      if (conflict) {
+        return NextResponse.json({ error: `${getReservationStoreName(conflict.calendar_id)}で、このトレーナーの予約が重なっています。別の時間または担当者を選んでください。` }, { status: 409 })
+      }
+      if (trainerInfo) {
         trainerName = trainerInfo.full_name
         trainerCalendarEmail = trainerInfo.google_calendar_id || null
         // 招待メール送信先: google_calendar_id（Gmail）を優先、なければemailを使用
@@ -611,7 +682,7 @@ export async function POST(request: NextRequest) {
         const sessionLabel = getPersonalSessionNotificationLabel(finalReservationTitle)
         await sendPushNotificationToUser(clientUser.id, {
           title: sessionLabel ? `${sessionLabel}のご予約が確定しました` : 'ご予約が確定しました',
-          body: `${dateStr} ${timeStr}〜のご予約を承りました。`,
+          body: `${getReservationStoreName(calendarId)}：${dateStr} ${timeStr}〜のご予約を承りました。`,
           url: `/client/${clientUser.access_token}`,
           category: 'reservation',
         })

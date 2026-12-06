@@ -9,9 +9,8 @@ export default function StaffReservationsPage() {
   const token = params?.token as string
 
   useEffect(() => {
-    // 既存の予約管理ページにリダイレクト（同じ機能を使用）
-    router.push('/admin/reservations')
-  }, [router])
+    if (token) router.replace(`/trainer/${encodeURIComponent(token)}`)
+  }, [router, token])
 
   return (
     <div className="min-h-screen bg-surface-base flex items-center justify-center">

@@ -106,6 +106,13 @@ export async function GET(request: NextRequest) {
         isTrainer: true,
         storeId: trainer.store_id
       }
+      const requestedStoreId = searchParams.get('storeId')
+      if (requestedStoreId) {
+        const { findBookingStore } = await import('@/lib/booking-store')
+        const store = await findBookingStore(requestedStoreId)
+        if (!store) return createErrorResponse('店舗が見つかりません', 404)
+        user.storeId = store.id
+      }
     } else {
       // Session authentication
       const compact = searchParams.get('compact') === 'true'

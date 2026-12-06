@@ -13,6 +13,7 @@ function AdminCalendarPageContent() {
   const router = useRouter()
   const searchParams = useSearchParams()
   const trainerToken = searchParams.get('trainerToken')
+  const calendarStoreId = searchParams.get('storeId')
   const [, setViewMode] = useState<'month' | 'timeline'>('month')
   const [trainer, setTrainer] = useState<{ name: string; storeId: string } | null>(null)
 
@@ -30,7 +31,10 @@ function AdminCalendarPageContent() {
   useEffect(() => {
     if (status === 'loading') return
     // If we have a trainer token, we don't need session auth
-    if (trainerToken) return
+    if (trainerToken) {
+      router.replace(`/trainer/${encodeURIComponent(trainerToken)}`)
+      return
+    }
 
     if (status === 'unauthenticated') {
       router.push('/login')
@@ -56,6 +60,7 @@ function AdminCalendarPageContent() {
   }
 
   // If unauthenticated and no token, show nothing (will redirect)
+  if (trainerToken) return null
   if (status === 'unauthenticated' && !trainerToken) {
     return null
   }
@@ -69,7 +74,7 @@ function AdminCalendarPageContent() {
     <div className="min-h-screen bg-surface-base">
       {/* Trainer Header */}
       {trainerToken && (
-        <header className="bg-gradient-to-b from-white to-gray-50 border-b border-border-subtle shadow mb-6">
+        <header className="bg-surface-raised border-b border-border-subtle shadow mb-6">
           <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
             <div className="flex justify-between items-center h-16">
               <div className="text-xl font-semibold text-text-primary">
@@ -78,7 +83,7 @@ function AdminCalendarPageContent() {
               {trainer && (
                 <div className="bg-surface-raised border border-border-strong px-4 py-2 rounded-lg shadow-sm text-sm flex items-center space-x-3">
                   <span className="text-text-secondary font-normal">
-                    {getStoreDisplayName(trainer.storeId)}
+                    {getStoreDisplayName(calendarStoreId || trainer.storeId)}
                   </span>
                   <span className="px-3 py-1 rounded-full text-xs font-normal border bg-brand-500/15 text-brand-600 border-brand-500/30">
                     トレーナー
@@ -115,6 +120,7 @@ function AdminCalendarPageContent() {
           onViewModeChange={setViewMode}
           onBackToMonth={() => setViewMode('month')}
           trainerToken={trainerToken}
+          calendarStoreId={calendarStoreId || trainer?.storeId}
         />
       </div>
     </div>

@@ -24,11 +24,14 @@
  *   予約不可 = 予定ではなく「使えない時間」なので、唯一彩度を持たせずグレーで後ろに引く。
  */
 
+import { getReservationStore } from './reservation-store'
+
 export type ReservationVisualType = 'reservation' | 'trial' | 'guest' | 'training' | 'blocked'
 
 export interface ReservationEventLike {
   type?: string
   title?: string
+  calendarId?: string
 }
 
 /** 予約種別の判定。体験はタイトル依存のため最優先で見る(既存の挙動を踏襲)。 */
@@ -77,5 +80,9 @@ export const RESERVATION_LEGEND_ORDER: ReservationVisualType[] = [
 ]
 
 export function reservationChipClass(event: ReservationEventLike): string {
+  if (resolveReservationType(event) === 'reservation') {
+    const store = getReservationStore(event.calendarId)
+    if (store) return store.chipClass
+  }
   return RESERVATION_CHIP_CLASSES[resolveReservationType(event)]
 }

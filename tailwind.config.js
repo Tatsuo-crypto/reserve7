@@ -13,6 +13,38 @@ module.exports = {
   ],
   theme: {
     extend: {
+      // Compact typography shared by member, admin, and trainer screens.
+      fontSize: {
+        xs: ['0.75rem', { lineHeight: '1rem' }],
+        sm: ['0.8125rem', { lineHeight: '1.25rem' }],
+        base: ['0.875rem', { lineHeight: '1.5rem' }],
+        lg: ['0.9375rem', { lineHeight: '1.5rem' }],
+        xl: ['1rem', { lineHeight: '1.5rem' }],
+        '2xl': ['1.125rem', { lineHeight: '1.75rem' }],
+        '3xl': ['1.25rem', { lineHeight: '1.75rem' }],
+      },
+      fontWeight: {
+        semibold: '500',
+        bold: '600',
+      },
+      letterSpacing: {
+        tighter: '0', tight: '0', normal: '0', wide: '0', wider: '0', widest: '0',
+      },
+      borderRadius: {
+        md: '0.5rem',
+        lg: '0.5rem',
+        xl: '0.5rem',
+        '2xl': '0.5rem',
+        '3xl': '0.75rem',
+      },
+      boxShadow: {
+        sm: '0 1px 2px rgb(24 24 27 / 0.025)',
+        DEFAULT: '0 2px 6px rgb(24 24 27 / 0.035)',
+        md: '0 4px 12px rgb(24 24 27 / 0.045)',
+        lg: '0 8px 24px rgb(24 24 27 / 0.065)',
+        xl: '0 12px 32px rgb(24 24 27 / 0.09)',
+        '2xl': '0 16px 40px rgb(24 24 27 / 0.11)',
+      },
       backgroundImage: {
         'gradient-radial': 'radial-gradient(var(--tw-gradient-stops))',
         'gradient-conic':
@@ -23,21 +55,18 @@ module.exports = {
         sans: ['var(--font-noto-sans-jp)', 'sans-serif'],
       },
       colors: {
-        // O-1: アクセントカラーを1色に一元管理する(N-4からの改訂: blue→オレンジ)。
-        // 「1色に絞る」という規律自体は不変で、色相だけオーナー指定でオレンジに転調した。
-        // 値はTailwind標準のorangeスケールをそのまま採用し、将来色そのものを変える場合も
-        // この1箇所を差し替えるだけで全画面に反映されるようにする。
+        // Store themes share the same utility classes; status and booking colors stay independent.
         brand: {
-          50: '#fff7ed',
-          100: '#ffedd5',
-          200: '#fed7aa',
-          300: '#fdba74',
-          400: '#fb923c',
-          500: '#f97316',
-          600: '#ea580c',
-          700: '#c2410c',
-          800: '#9a3412',
-          900: '#7c2d12',
+          50: 'rgb(var(--color-brand-50) / <alpha-value>)',
+          100: 'rgb(var(--color-brand-100) / <alpha-value>)',
+          200: 'rgb(var(--color-brand-200) / <alpha-value>)',
+          300: 'rgb(var(--color-brand-300) / <alpha-value>)',
+          400: 'rgb(var(--color-brand-400) / <alpha-value>)',
+          500: 'rgb(var(--color-brand-500) / <alpha-value>)',
+          600: 'rgb(var(--color-brand-600) / <alpha-value>)',
+          700: 'rgb(var(--color-brand-700) / <alpha-value>)',
+          800: 'rgb(var(--color-brand-800) / <alpha-value>)',
+          900: 'rgb(var(--color-brand-900) / <alpha-value>)',
         },
         // O-1: 「状態色」レイヤー。達成度・状態表示の文脈でのみ使う(装飾には使わない)。
         // 緑=達成/安全圏、赤=明確な超過・警告。実体はTailwind標準スケールのエイリアス。

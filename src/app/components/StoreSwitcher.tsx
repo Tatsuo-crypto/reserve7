@@ -83,16 +83,16 @@ export default function StoreSwitcher({ defaultStoreName }: StoreSwitcherProps) 
     }
 
     return (
-        <div className="relative" ref={dropdownRef}>
+        <div className="relative min-w-0" ref={dropdownRef}>
             <Button
                 type="button"
-                variant="ghost"
+                unstyled
                 onClick={() => setIsOpen(!isOpen)}
-                className="flex items-center space-x-1.5 px-3 py-1.5 border border-border-subtle rounded-full hover:bg-surface-overlay transition-colors bg-surface-raised/50 shadow-sm active:scale-95"
+                className="flex min-h-11 max-w-full items-center space-x-1.5 p-1 text-text-secondary transition-colors hover:text-text-primary"
             >
-                <span className="text-sm font-normal text-text-secondary flex items-center whitespace-nowrap">
-                    {simplifyName(currentStoreName)}
-                    <Icon name="chevronDown" size={12} className={`ml-1 text-text-muted transform transition-transform ${isOpen ? 'rotate-180' : ''}`} />
+                <span className="min-w-0 text-xs font-normal text-text-secondary flex items-center whitespace-nowrap">
+                    <span className="truncate">{simplifyName(currentStoreName)}</span>
+                    <Icon name="chevronDown" size={12} className={`ml-1 shrink-0 text-text-muted transform transition-transform ${isOpen ? 'rotate-180' : ''}`} />
                 </span>
             </Button>
 

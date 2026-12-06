@@ -12,6 +12,7 @@ import Icon, { type IconName } from '@/components/ui/icons'
 import { fetchJsonCached } from '@/lib/client-fetch-cache'
 import Button from '@/components/ui/Button'
 import ConsentGate from '@/components/ConsentGate'
+import { FloatingBottomNav, FloatingNavItem } from '@/components/ui/FloatingBottomNav'
 
 const TabLoading = () => (
   <div className="h-56 flex items-center justify-center">
@@ -308,7 +309,7 @@ export default function ClientReservationsPage() {
               <Icon name="settings" size={20} />
             </Button>
             <div className="flex h-10 min-w-0 max-w-[72px] items-center rounded-full border border-border-subtle bg-surface-raised px-2.5 shadow-sm transition-all active:scale-95 sm:max-w-[108px] sm:px-3">
-              <span className="min-w-0 truncate whitespace-nowrap text-sm font-normal text-text-secondary">
+              <span data-testid="member-name" className="min-w-0 truncate whitespace-nowrap text-sm font-normal text-text-secondary">
                 {formatName(userName)}
               </span>
             </div>
@@ -387,8 +388,7 @@ export default function ClientReservationsPage() {
       )}
 
       {/* Bottom Navigation */}
-      <nav className="fixed bottom-0 left-0 right-0 bg-surface-raised/95 backdrop-blur-xl border-t border-border-subtle shadow-[0_-5px_25px_rgba(0,0,0,0.05)] z-40 pb-safe">
-        <div className={`grid ${isDietPlan ? 'grid-cols-5' : 'grid-cols-1'} items-center max-w-lg mx-auto h-20`}>
+      <FloatingBottomNav label="会員の下部メニュー" single={!isDietPlan}>
           {isDietPlan && (
             <NavBtn
               active={activeTab === 'materials'}
@@ -429,8 +429,7 @@ export default function ClientReservationsPage() {
               label="推移"
             />
           )}
-        </div>
-      </nav>
+      </FloatingBottomNav>
 
     </div>
     </ConsentGate>
@@ -438,21 +437,7 @@ export default function ClientReservationsPage() {
 }
 
 function CenterHomeBtn({ active, onClick }: { active: boolean, onClick: () => void }) {
-  return (
-    <div className="relative flex h-full flex-col items-center justify-center">
-      <Button
-        type="button"
-        variant="primary"
-        size="sm"
-        onClick={onClick}
-        aria-label="ホーム"
-        className={`absolute top-[-8px] h-14 w-14 p-0 rounded-full text-white shadow-sm transition-all duration-200 active:scale-95 ${active ? 'bg-brand-600 scale-105' : 'bg-brand-500'}`}
-      >
-        <Icon name="home" size={28} />
-      </Button>
-      <span className={`absolute bottom-2 text-xs font-normal transition-colors duration-300 ${active ? 'text-brand-600' : 'text-text-muted'}`}>ホーム</span>
-    </div>
-  )
+  return <FloatingNavItem label="ホーム" icon="home" active={active} onClick={onClick} />
 }
 
 function SettingsTab({ token, userId, userName }: { token: string; userId: string | null; userName: string }) {
@@ -529,22 +514,5 @@ function DataRequestSection({
 }
 
 function NavBtn({ active, onClick, iconName, label }: { active: boolean, onClick: () => void, iconName: IconName, label: string }) {
-  return (
-    <Button
-      type="button"
-      variant="ghost"
-      size="sm"
-      onClick={onClick}
-      className={`[display:flex] flex-col items-center justify-between w-full h-16 px-0 py-1 bg-transparent hover:bg-transparent transition-all duration-300 ${active ? 'text-brand-600' : 'text-text-muted'}`}
-    >
-      <div className="flex flex-col items-center justify-center flex-1">
-        <div className={`p-1.5 rounded-2xl transition-all duration-300 ${active ? 'bg-brand-500/20 scale-105' : 'bg-transparent'}`}>
-          <Icon name={iconName} size={24} />
-        </div>
-        <span className="text-xs font-normal tracking-tighter mt-0.5">{label}</span>
-      </div>
-      {/* Reserve space for the dot to prevent layout shift */}
-      <div className={`w-1 h-1 rounded-full transition-all duration-300 ${active ? 'bg-brand-600 opacity-100' : 'bg-transparent opacity-0'}`}></div>
-    </Button>
-  )
+  return <FloatingNavItem label={label} icon={iconName} active={active} onClick={onClick} />
 }

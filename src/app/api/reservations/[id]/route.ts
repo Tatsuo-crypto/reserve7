@@ -10,6 +10,8 @@ import {
 } from '@/lib/email'
 import { sendPushNotificationToUser } from '@/lib/push'
 import { runBackgroundTask } from '@/lib/background-task'
+import { findBookingStore, findTrainerBookingConflict } from '@/lib/booking-store'
+import { getReservationStoreName } from '@/lib/reservation-store'
 import {
   enqueueCalendarDeleteJob,
   markCalendarUpdatePending,
@@ -125,7 +127,7 @@ export async function DELETE(
     // Check if user can delete this reservation
     const canDelete = isUserAdmin ||
       (reservation.users as any)?.email === user.email ||
-      (isTrainer && reservation.calendar_id === user.calendarId)
+      (isTrainer && (reservation.trainer_id === user.id || !!(await findBookingStore(reservation.calendar_id))))
 
     console.log('🔐 Permission check:', { canDelete, isAdmin: isUserAdmin, isTrainer })
 
@@ -304,7 +306,7 @@ export async function DELETE(
           const sessionLabel = getPersonalSessionNotificationLabel(reservation.title)
           await sendPushNotificationToUser(clientUser.id, {
             title: sessionLabel ? `${dateStr} ${timeStr}の${sessionLabel}のご予約がキャンセルされました` : 'ご予約がキャンセルされました',
-            body: `${dateStr} ${timeStr}〜のご予約をキャンセルしました。`,
+            body: `${getReservationStoreName(reservation.calendar_id)}：${dateStr} ${timeStr}〜のご予約をキャンセルしました。`,
             url: `/client/${clientUser.access_token}`,
             category: 'reservation',
           })
@@ -431,6 +433,7 @@ export async function PUT(
         start_time,
         end_time,
         external_event_id,
+        trainer_external_event_id,
         calendar_id,
         trainer_id,
         users!client_id (
@@ -455,7 +458,7 @@ export async function PUT(
     // Check if user can update this reservation
     const canUpdate = isUserAdmin ||
       (reservation.users as any)?.email === user.email ||
-      (isTrainer && reservation.calendar_id === user.calendarId)
+      (isTrainer && (reservation.trainer_id === user.id || !!(await findBookingStore(reservation.calendar_id))))
 
     if (!canUpdate) {
       return NextResponse.json(
@@ -485,7 +488,7 @@ export async function PUT(
     // Check for time conflicts with other reservations (same store only)
     // Skip conflict check for BLOCKED reservations (予約不可 can overlap with other reservations)
     const isBlocked = !reservation.client_id
-    if (!isBlocked) {
+    if (!isBlocked && reservation.calendar_id !== 'tandjgym2goutenn@gmail.com') {
       const { data: conflicts, error: conflictError } = await supabaseAdmin
         .from('reservations')
         .select('id')
@@ -512,6 +515,41 @@ export async function PUT(
 
     // Check if this is a training reservation
     const isTrainingReservation = reservation.title === '研修' && !reservation.client_id
+    const isAvailabilityBlock = !reservation.client_id && !isTrainingReservation
+      && !reservation.title?.includes('体験') && !reservation.title?.includes('ゲスト')
+    const targetTrainerId = trainerId !== undefined ? (trainerId || null) : reservation.trainer_id
+    let targetTrainerCalendar: string | null = null
+    if (!isTrainingReservation && targetTrainerId) {
+      const { data: trainer, error } = await supabaseAdmin
+        .from('trainers')
+        .select('id, google_calendar_id')
+        .eq('id', targetTrainerId)
+        .eq('status', 'active')
+        .single()
+      if (error || !trainer) {
+        return NextResponse.json({ error: '選択したトレーナーは現在予約を受け付けていません' }, { status: 409 })
+      }
+      targetTrainerCalendar = trainer.google_calendar_id || null
+      const conflict = isAvailabilityBlock ? null : await findTrainerBookingConflict(targetTrainerId, startDateTime.toISOString(), endDateTime.toISOString(), reservationId)
+      if (conflict) {
+        return NextResponse.json({ error: `${getReservationStoreName(conflict.calendar_id)}で、このトレーナーの予約が重なっています。別の時間または担当者を選んでください。` }, { status: 409 })
+      }
+    }
+    const trainerChanged = !isTrainingReservation && targetTrainerId !== reservation.trainer_id
+    let retainedTrainerEventId = reservation.trainer_external_event_id || null
+    let oldTrainerCalendarDelete: { eventId: string; calendarId: string } | null = null
+    if (trainerChanged && reservation.trainer_id && reservation.trainer_external_event_id) {
+      const { data: oldTrainer, error } = await supabaseAdmin
+        .from('trainers')
+        .select('google_calendar_id')
+        .eq('id', reservation.trainer_id)
+        .single()
+      if (error) throw error
+      if (oldTrainer?.google_calendar_id !== targetTrainerCalendar) retainedTrainerEventId = null
+      if (oldTrainer?.google_calendar_id && oldTrainer.google_calendar_id !== reservation.calendar_id && oldTrainer.google_calendar_id !== targetTrainerCalendar) {
+        oldTrainerCalendarDelete = { eventId: reservation.trainer_external_event_id, calendarId: oldTrainer.google_calendar_id }
+      }
+    }
 
     const calendarUpdateJobs: Array<{
       reservationId: string
@@ -525,6 +563,7 @@ export async function PUT(
       calendarId: string
       memberCalendarEmail?: string | null
       trainerCalendarEmail?: string | null
+      trainerExternalEventId?: string | null
     }> = []
 
     if (isTrainingReservation) {
@@ -560,18 +599,6 @@ export async function PUT(
       }
     } else if (reservation.external_event_id) {
       const userRel: any = reservation.users
-      let trainerCalendarEmail: string | null = null
-
-      const targetTrainerId = trainerId !== undefined ? trainerId : reservation.trainer_id
-      if (targetTrainerId) {
-        const { data: trainer } = await supabaseAdmin
-          .from('trainers')
-          .select('google_calendar_id')
-          .eq('id', targetTrainerId)
-          .single()
-
-        trainerCalendarEmail = trainer?.google_calendar_id || null
-      }
 
       calendarUpdateJobs.push({
         reservationId,
@@ -584,7 +611,8 @@ export async function PUT(
         notes: notes || undefined,
         calendarId: reservation.calendar_id,
         memberCalendarEmail: userRel?.google_calendar_email || null,
-        trainerCalendarEmail,
+        trainerCalendarEmail: targetTrainerCalendar,
+        trainerExternalEventId: retainedTrainerEventId,
       })
     }
 
@@ -599,6 +627,7 @@ export async function PUT(
     // Only update trainer_id if it's provided in the request (not for training)
     if (trainerId !== undefined && !isTrainingReservation) {
       updateData.trainer_id = trainerId || null
+      if (trainerChanged) updateData.trainer_external_event_id = retainedTrainerEventId
     }
 
     // For training reservations: update ALL sibling records (same title, same original time)
@@ -639,6 +668,12 @@ export async function PUT(
           { status: 500 }
         )
       }
+    }
+
+    if (oldTrainerCalendarDelete) {
+      const payload = oldTrainerCalendarDelete
+      const jobId = await enqueueCalendarDeleteJob(payload)
+      if (jobId) runBackgroundTask('previous-trainer-calendar-delete', () => processCalendarDeleteJob(jobId, payload))
     }
 
     if (calendarUpdateJobs.length > 0) {
@@ -737,7 +772,7 @@ export async function PUT(
             const sessionLabel = getPersonalSessionNotificationLabel(title || reservation.title)
             await sendPushNotificationToUser(clientUser.id, {
               title: sessionLabel ? `${dateStr} ${timeStr}の${sessionLabel}のご予約が変更されました` : 'ご予約が変更されました',
-              body: `${dateStr} ${timeStr}〜に変更されました。`,
+              body: `${getReservationStoreName(reservation.calendar_id)}：${dateStr} ${timeStr}〜に変更されました。`,
               url: `/client/${clientUser.access_token}`,
               category: 'reservation',
             })

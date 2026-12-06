@@ -35,11 +35,11 @@ export async function GET(request: NextRequest) {
     if (scope === 'next') {
       const { data: nextReservations, error: nextError } = await supabaseAdmin
         .from('reservations')
-        .select('id, title, start_time, end_time, notes, created_at')
+        .select('id, title, start_time, end_time, notes, created_at, calendar_id')
         .eq('client_id', user.id)
         .gte('start_time', new Date().toISOString())
         .order('start_time', { ascending: true })
-        .limit(1)
+        .limit(20)
 
       if (nextError) {
         console.error('Next reservation fetch error:', nextError)
@@ -62,13 +62,14 @@ export async function GET(request: NextRequest) {
     // Get reservations for this client
     const { data: reservations, error: reservationsError } = await supabaseAdmin
       .from('reservations')
-      .select(`
+        .select(`
         id,
         title,
         start_time,
         end_time,
         notes,
-        created_at
+        created_at,
+        calendar_id
       `)
       .eq('client_id', user.id)
       .order('start_time', { ascending: false })

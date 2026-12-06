@@ -1,6 +1,31 @@
 import { supabaseAdmin } from './supabase'
 import { createGoogleCalendarService } from './google-calendar'
 
+async function updateCalendarTitle(service: NonNullable<ReturnType<typeof createGoogleCalendarService>>, reservation: any, title: string, client: any) {
+  let trainerCalendarEmail: string | null = null
+  if (reservation.trainer_id) {
+    const { data: trainer, error } = await supabaseAdmin
+      .from('trainers')
+      .select('google_calendar_id')
+      .eq('id', reservation.trainer_id)
+      .single()
+    if (error) throw error
+    trainerCalendarEmail = trainer?.google_calendar_id || null
+  }
+  return service.updateEvent(reservation.external_event_id, {
+    reservationId: reservation.id,
+    title: getReservationCalendarTitle(title),
+    startTime: reservation.start_time,
+    endTime: reservation.end_time,
+    clientName: client.full_name,
+    clientEmail: client.email,
+    notes: reservation.notes || undefined,
+    calendarId: reservation.calendar_id,
+    trainerCalendarEmail,
+    trainerExternalEventId: reservation.trainer_external_event_id || null,
+  })
+}
+
 // Parse max count from plan string like "6回", "8回", fallback mapping for known labels
 function getPlanMaxCount(plan: string | undefined): number {
   if (!plan) return 4
@@ -123,6 +148,8 @@ export async function updateMonthlyTitles(clientId: string, year: number, month:
         notes,
         calendar_id,
         external_event_id,
+        trainer_id,
+        trainer_external_event_id,
         users!client_id (
           id,
           full_name,
@@ -197,20 +224,13 @@ export async function updateMonthlyTitles(clientId: string, year: number, month:
       // duplicate the later calendar-create flow.
       if (calendarService && userRel && reservation.external_event_id) {
         try {
-          await calendarService.updateEvent(reservation.external_event_id, {
-            title: getReservationCalendarTitle(newTitle),
-            startTime: reservation.start_time,
-            endTime: reservation.end_time,
-            clientName: userRel.full_name,
-            clientEmail: userRel.email,
-            notes: reservation.notes || undefined,
-            calendarId: reservation.calendar_id,
-          })
+          const result = await updateCalendarTitle(calendarService, reservation, newTitle, userRel)
 
           await supabaseAdmin
             .from('reservations')
             .update({
               title: newTitle,
+              trainer_external_event_id: result?.trainerEventId || null,
               calendar_sync_status: 'synced',
               calendar_sync_action: 'update',
               calendar_sync_error: null,
@@ -411,6 +431,8 @@ export async function updateAllTitles(clientId: string) {
         notes,
         calendar_id,
         external_event_id,
+        trainer_id,
+        trainer_external_event_id,
         users!client_id (
           id,
           full_name,
@@ -473,17 +495,10 @@ export async function updateAllTitles(clientId: string) {
       // New reservations get their first event from the dedicated calendar-create flow.
       if (calendarService && u && reservation.external_event_id) {
         try {
-          await calendarService.updateEvent(reservation.external_event_id, {
-            title: getReservationCalendarTitle(newTitle),
-            startTime: reservation.start_time,
-            endTime: reservation.end_time,
-            clientName: u.full_name,
-            clientEmail: u.email,
-            notes: reservation.notes || undefined,
-            calendarId: reservation.calendar_id,
-          })
+          const result = await updateCalendarTitle(calendarService, reservation, newTitle, u)
           await supabaseAdmin.from('reservations').update({
             title: newTitle,
+            trainer_external_event_id: result?.trainerEventId || null,
             calendar_sync_status: 'synced',
             calendar_sync_action: 'update',
             calendar_sync_error: null,

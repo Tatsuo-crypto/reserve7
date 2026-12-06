@@ -1,7 +1,7 @@
 'use client'
 export const dynamic = 'force-dynamic'
 
-import { useState, Suspense } from 'react'
+import { useState, Suspense, useCallback } from 'react'
 import { useSession } from 'next-auth/react'
 import { useRouter, useSearchParams } from 'next/navigation'
 import { useEffect } from 'react'
@@ -9,6 +9,9 @@ import { getStoreDisplayName } from '@/lib/auth-utils'
 import { getPlanRank } from '@/lib/utils/member'
 import Icon from '@/components/ui/icons'
 import Button from '@/components/ui/Button'
+import { useStoreChange } from '@/hooks/useStoreChange'
+import { getReservationStore, RESERVATION_STORES } from '@/lib/reservation-store'
+import TrainerBookingTimePicker from '@/components/TrainerBookingTimePicker'
 
 interface Client {
   id: string
@@ -27,9 +30,7 @@ type Trainer = {
 
 // Helper function to get default datetime (today at 12:00)
 function getDefaultDateTime() {
-  const now = new Date()
-  now.setHours(12, 0, 0, 0) // Set to 12:00 PM
-  return now.toISOString().slice(0, 16) // Format for datetime-local input
+  return `${new Date(Date.now() + 9 * 60 * 60 * 1000).toISOString().slice(0, 10)}T12:00`
 }
 
 
@@ -38,6 +39,12 @@ function NewReservationContent() {
   const router = useRouter()
   const searchParams = useSearchParams()
   const trainerToken = searchParams?.get('trainerToken')
+  const requestedStoreId = searchParams?.get('storeId')
+  const initialStartTime = searchParams?.get('startTime')
+  const initialTrainerId = searchParams?.get('trainerId')
+  const { currentStoreId } = useStoreChange()
+  const [selectedBookingStoreId, setSelectedBookingStoreId] = useState<string | null>(null)
+  const [bookingTimeValid, setBookingTimeValid] = useState(false)
 
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -91,11 +98,7 @@ function NewReservationContent() {
         if (res.ok) {
           const data = await res.json()
           setTrainerInfo(data.trainer)
-          // Set calendarId from trainer info - use storeId (UUID) for fetching trainers
-          setFormData(prev => ({
-            ...prev,
-            calendarId: data.trainer.storeId
-          }))
+          setFormData(prev => ({ ...prev, trainerId: prev.trainerId || data.trainer.id }))
         } else {
           router.push('/login')
         }
@@ -105,16 +108,18 @@ function NewReservationContent() {
       }
     }
     fetchTrainerInfo()
-  }, [trainerToken, router])
+  }, [trainerToken, requestedStoreId, router])
 
   // Fetch clients and set default start time after component mounts
   useEffect(() => {
+    let cancelled = false
     const fetchClients = async () => {
       try {
+        setLoadingClients(true)
         // Use API endpoint to fetch clients (works with RLS)
         // Add token if available
         const url = trainerToken
-          ? `/api/admin/members?token=${trainerToken}`
+          ? `/api/admin/members?token=${encodeURIComponent(trainerToken)}&storeId=${encodeURIComponent(formData.calendarId)}`
           : '/api/admin/members'
 
         const response = await fetch(url)
@@ -124,7 +129,8 @@ function NewReservationContent() {
         }
 
         const result = await response.json()
-        const membersData = result.data?.members || result.members || []
+        const responseData = result.data || result
+        const membersData = responseData.members || []
 
         // Filter active clients only and transform to match expected Client interface
         const formattedClients = membersData
@@ -134,7 +140,7 @@ function NewReservationContent() {
             name: member.full_name,
             email: member.email,
             displayName: member.full_name,
-            plan: member.plan
+            plan: member.plan,
           }))
           .sort((a: Client, b: Client) => {
             const rankA = getPlanRank(a.plan)
@@ -143,33 +149,35 @@ function NewReservationContent() {
             return (a.name || '').localeCompare(b.name || '', 'ja')
           })
 
-        setClients(formattedClients)
+        if (!cancelled) setClients(formattedClients)
       } catch (error) {
         console.error('Error fetching clients:', error)
       } finally {
-        setLoadingClients(false)
+        if (!cancelled) setLoadingClients(false)
       }
     }
 
-    if (session || trainerToken) {
+    if ((session || trainerToken) && formData.calendarId) {
       fetchClients()
     }
-  }, [session, trainerToken])
+    return () => { cancelled = true }
+  }, [session, trainerToken, formData.calendarId])
 
   // Set default values based on user's store
   useEffect(() => {
-    if (session?.user?.email) {
-      const userStoreId = session.user.email === 'tandjgym@gmail.com' ? 'tandjgym@gmail.com' : 'tandjgym2goutenn@gmail.com'
+    if (session?.user?.email && !trainerToken) {
+      const userStoreId = selectedBookingStoreId || currentStoreId || (session.user.email === 'tandjgym@gmail.com' ? 'tandjgym@gmail.com' : 'tandjgym2goutenn@gmail.com')
       setFormData(prev => ({
         ...prev,
         startTime: prev.startTime || getDefaultDateTime(),
+        clientId: prev.calendarId === userStoreId ? prev.clientId : '',
         calendarId: userStoreId
       }))
     } else if (trainerInfo) {
       setFormData(prev => ({
         ...prev,
         startTime: prev.startTime || getDefaultDateTime(),
-        calendarId: trainerInfo.storeId
+        calendarId: selectedBookingStoreId || requestedStoreId || trainerInfo.storeId
       }))
     } else {
       // Set default time even if no session
@@ -178,9 +186,9 @@ function NewReservationContent() {
         startTime: prev.startTime || getDefaultDateTime()
       }))
     }
-  }, [session, trainerInfo])
+  }, [session, trainerInfo, currentStoreId, requestedStoreId, trainerToken, selectedBookingStoreId])
 
-  // Load active trainers - for training type load all stores, otherwise current store only
+  // 担当者の所属と、予約場所の店舗は分けて扱う。
   useEffect(() => {
     const loadTrainers = async () => {
       // For training type, load all trainers regardless of store
@@ -188,10 +196,9 @@ function NewReservationContent() {
       if (!formData.isTraining && !formData.calendarId) return
       try {
         setLoadingTrainers(true)
-        const storeParam = formData.isTraining ? '' : `&storeId=${encodeURIComponent(formData.calendarId)}`
         const url = trainerToken
-          ? `/api/admin/trainers?status=active${storeParam}&token=${trainerToken}`
-          : `/api/admin/trainers?status=active${storeParam}`
+          ? `/api/admin/trainers?booking=true&token=${trainerToken}`
+          : '/api/admin/trainers?booking=true'
 
         const res = await fetch(url, { credentials: 'include' })
         if (res.ok) {
@@ -211,9 +218,14 @@ function NewReservationContent() {
 
   // Auto-detect on-duty trainer from shifts when startTime/duration changes
   useEffect(() => {
+    let cancelled = false
+    const updateDetectedTrainer = (trainer: { id: string; name: string } | null) => {
+      if (!cancelled) setDetectedTrainer(trainer)
+    }
+    updateDetectedTrainer(null)
     const detectTrainer = async () => {
       if (!formData.startTime || !formData.calendarId || formData.isBlocked || formData.isTraining) {
-        setDetectedTrainer(null)
+        updateDetectedTrainer(null)
         return
       }
       try {
@@ -222,7 +234,7 @@ function NewReservationContent() {
         if (isNaN(start.getTime())) return
 
         const url = trainerToken
-          ? `/api/shifts?start=${start.toISOString()}&end=${end.toISOString()}&token=${trainerToken}`
+          ? `/api/shifts?start=${start.toISOString()}&end=${end.toISOString()}&token=${trainerToken}&storeId=${encodeURIComponent(formData.calendarId)}`
           : `/api/shifts?start=${start.toISOString()}&end=${end.toISOString()}`
 
         const res = await fetch(url, { credentials: 'include' })
@@ -239,27 +251,28 @@ function NewReservationContent() {
             const name = covering.trainerName || covering.trainer?.full_name
             const id = covering.trainerId || covering.trainer_id || covering.trainer?.id
             if (name && id) {
-              setDetectedTrainer({ id, name })
+              updateDetectedTrainer({ id, name })
             } else {
-              setDetectedTrainer(null)
+              updateDetectedTrainer(null)
             }
           } else {
-            setDetectedTrainer(null)
+            updateDetectedTrainer(null)
           }
         } else {
-          setDetectedTrainer(null)
+          updateDetectedTrainer(null)
         }
       } catch {
-        setDetectedTrainer(null)
+        updateDetectedTrainer(null)
       }
     }
     detectTrainer()
-  }, [formData.startTime, formData.duration, formData.calendarId, formData.isBlocked, trainerToken])
+    return () => { cancelled = true }
+  }, [formData.startTime, formData.duration, formData.calendarId, formData.isBlocked, formData.isTraining, trainerToken])
 
   // Prefill startTime from query param if provided (e.g., from Timeline click)
   useEffect(() => {
-    const qsStartTime = searchParams?.get('startTime')
-    const qsTrainerId = searchParams?.get('trainerId') // Get trainerId from query params
+    const qsStartTime = initialStartTime
+    const qsTrainerId = initialTrainerId
 
     if (qsStartTime) {
       // Extract date and time from startTime (YYYY-MM-DDTHH:mm format)
@@ -299,7 +312,7 @@ function NewReservationContent() {
         trainerId: qsTrainerId
       }))
     }
-  }, [searchParams])
+  }, [initialStartTime, initialTrainerId])
 
   // Check admin access
   useEffect(() => {
@@ -316,6 +329,29 @@ function NewReservationContent() {
       router.push('/reservations')
     }
   }, [status, session, router, trainerToken])
+
+  const handleStoreChange = (storeId: string) => {
+    const store = getReservationStore(storeId)
+    if (!store) return
+    setSelectedBookingStoreId(store.id)
+    setFormData(prev => ({ ...prev, calendarId: store.id, clientId: '' }))
+    setClients([])
+    setLoadingClients(true)
+    setDetectedTrainer(null)
+    setBookingTimeValid(false)
+    setError(null)
+    if (!trainerToken) {
+      document.cookie = `admin_store_preference=${store.id}; path=/; max-age=31536000`
+      window.dispatchEvent(new Event('storeChange'))
+    }
+    const params = new URLSearchParams(searchParams?.toString() || '')
+    params.set('storeId', store.id)
+    router.replace(`/admin/reservations/new?${params.toString()}`, { scroll: false })
+  }
+
+  const handleBookingStartChange = useCallback((startTime: string) => {
+    setFormData(prev => ({ ...prev, startTime }))
+  }, [])
 
   const handleInputChange = (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>) => {
     const { name, value } = e.target
@@ -366,7 +402,7 @@ function NewReservationContent() {
       clientId: '',
       startTime: getDefaultDateTime(),
       duration: 60,
-      calendarId: 'tandjgym@gmail.com',
+      calendarId: formData.calendarId,
       notes: '',
       isBlocked: false,
       isTrial: false,
@@ -388,7 +424,7 @@ function NewReservationContent() {
     // セッション認証のADMINはダッシュボードのカレンダー(正)へ、トークン認証のトレーナーは専用カレンダーへ戻す
     setTimeout(() => {
       const url = trainerToken
-        ? `/admin/calendar?trainerToken=${trainerToken}`
+        ? `/trainer/${trainerToken}`
         : '/dashboard?tab=home'
       router.push(url)
     }, 1500)
@@ -407,7 +443,7 @@ function NewReservationContent() {
       const response = await fetch(url, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ...requestData, skipShiftCheck: true }),
+        body: JSON.stringify(requestData),
       })
       const data = await response.json()
       if (!response.ok) {
@@ -439,6 +475,9 @@ function NewReservationContent() {
 
     try {
       // Validate required fields
+      if (trainerToken && !formData.isBlocked && !formData.isTraining && !bookingTimeValid) {
+        throw new Error('空き時間を選択してください')
+      }
       if (!formData.startTime.trim()) {
         throw new Error('開始時間は必須です')
       }
@@ -570,6 +609,9 @@ function NewReservationContent() {
         }
       }
 
+      if (trainerToken && !formData.isBlocked && !formData.isTraining) {
+        requestData.trainerId = formData.trainerId || trainerInfo?.id
+      }
       const url = trainerToken
         ? `/api/admin/reservations?token=${trainerToken}`
         : '/api/admin/reservations'
@@ -604,13 +646,10 @@ function NewReservationContent() {
       let data = await response.json()
 
       if (!response.ok) {
-        // If shift warning, show confirm dialog and retry with skipShiftCheck
+        // シフト外の予約は画面側でも強制登録を許可しない。
         if (data.code === 'NO_SHIFT') {
           setOptimisticMessage(null)
-          setPendingRequest({ url, requestData })
-          setShowShiftConfirmModal(true)
-          // Do not setLoading(false) here yet, the modal will handle it if cancelled
-          return
+          throw new Error(data.error || 'この時間帯はトレーナーのシフト外のため予約できません。')
         } else {
           throw new Error(data.error || '予約を作成できませんでした。もう一度お試しください。')
         }
@@ -653,11 +692,27 @@ function NewReservationContent() {
   }
 
   return (
-    <div className="min-h-screen bg-surface-base py-3">
+    <div className={`min-h-screen bg-surface-base ${trainerToken ? 'pb-3 pt-[calc(3.5rem+0.75rem)]' : 'py-3'}`}>
       <div className="max-w-2xl mx-auto px-3 sm:px-6 lg:px-8">
         {/* Header */}
         <div className="mb-3 text-center">
           <h1 className="text-xl font-semibold text-text-primary">新規予約作成</h1>
+          <div className="mt-2 flex items-center justify-center gap-2">
+            <label htmlFor="bookingStore" className="text-xs font-normal text-text-secondary">店舗</label>
+            <div className="relative">
+              <select
+                id="bookingStore"
+                value={getReservationStore(formData.calendarId)?.id || ''}
+                onChange={event => handleStoreChange(event.target.value)}
+                disabled={!formData.calendarId || loading || !!success}
+                className={`h-10 min-w-[112px] appearance-none rounded-lg border py-2 pl-3 pr-8 text-sm font-normal disabled:opacity-60 ${getReservationStore(formData.calendarId)?.badgeClass || 'border-border-strong text-text-secondary'}`}
+              >
+                {!formData.calendarId && <option value="" disabled>読み込み中...</option>}
+                {RESERVATION_STORES.map(store => <option key={store.id} value={store.id}>{store.name}</option>)}
+              </select>
+              <Icon name="chevronDown" size={14} className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-text-secondary" />
+            </div>
+          </div>
         </div>
 
         {/* Success Message */}
@@ -960,11 +1015,20 @@ function NewReservationContent() {
               </div>
             )}
 
-            {/* On-duty Trainer Display */}
-            {!formData.isBlocked && !formData.isTraining && detectedTrainer && (
-              <div className="flex items-center justify-between rounded-lg bg-brand-500/15 px-3 py-1.5 text-sm text-brand-600">
-                <span className="text-xs text-text-secondary">担当トレーナー(シフトから自動判定)</span>
-                <span className="font-normal">{detectedTrainer.name}</span>
+            {!formData.isTraining && (
+              <div>
+                <label htmlFor="trainerId" className="mb-1 block text-xs font-normal text-text-secondary">担当トレーナー</label>
+                <select
+                  id="trainerId"
+                  name="trainerId"
+                  value={formData.trainerId}
+                  onChange={handleInputChange}
+                  disabled={loadingTrainers}
+                  className="w-full rounded-lg border border-border-strong px-3 py-2 text-sm focus:border-brand-500 focus:ring-2 focus:ring-brand-500"
+                >
+                  <option value="">{loadingTrainers ? '読み込み中...' : formData.isBlocked ? '指定なし' : trainerToken ? `自分（${trainerInfo?.name || ''}）` : detectedTrainer ? `自動（${detectedTrainer.name}）` : 'シフトから自動'}</option>
+                  {trainers.map(trainer => <option key={trainer.id} value={trainer.id}>{trainer.full_name}</option>)}
+                </select>
               </div>
             )}
 
@@ -1055,6 +1119,18 @@ function NewReservationContent() {
                   />
                 </div>
               </div>
+            ) : trainerToken ? (
+              <div className="space-y-2">
+                <div>
+                  <label htmlFor="duration" className="mb-1 block text-xs font-normal text-text-secondary">時間 *</label>
+                  <select id="duration" value={formData.duration} onChange={event => setFormData(prev => ({ ...prev, duration: Number(event.target.value) }))}
+                    className="w-full min-w-0 rounded-lg border border-border-strong px-2 py-2 text-sm focus:border-brand-500 focus:ring-2 focus:ring-brand-500" required>
+                    {[30, 60, 90, 120].map(minutes => <option key={minutes} value={minutes}>{minutes}分</option>)}
+                  </select>
+                </div>
+                <TrainerBookingTimePicker token={trainerToken} storeId={formData.calendarId} trainerId={formData.trainerId || trainerInfo?.id || ''}
+                  duration={formData.duration} value={formData.startTime} onChange={handleBookingStartChange} onValidityChange={setBookingTimeValid} />
+              </div>
             ) : (
               // Regular reservation: datetime-local + duration stacked (datetime-localはネイティブUIの最小幅が広く、
               // 横並びのgridに入れると枠が被って表示されることがあるため縦積みにする)
@@ -1121,7 +1197,7 @@ function NewReservationContent() {
               </Button>
               <Button
                 type="submit"
-                disabled={loading}
+                disabled={loading || !!success || (!!trainerToken && !formData.isBlocked && !formData.isTraining && !bookingTimeValid)}
                 className="flex-1 px-6 py-2.5 bg-brand-500 text-white rounded-lg hover:bg-brand-600 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
               >
                 {loading ? '保存中...' : '予約作成'}
@@ -1139,7 +1215,7 @@ function NewReservationContent() {
               <div className="mx-auto flex items-center justify-center h-14 w-14 rounded-full bg-yellow-500/15 mb-4">
                 <Icon name="warning" size={28} className="text-yellow-700" />
               </div>
-              <h3 className="text-xl font-semibold text-text-primary mb-2">
+              <h3 className="text-sm font-semibold text-text-primary mb-2">
                 シフト外の予約
               </h3>
               <p className="text-sm text-text-secondary mb-6 leading-relaxed">
@@ -1177,7 +1253,7 @@ function NewReservationContent() {
               <div className="mx-auto flex items-center justify-center h-14 w-14 rounded-full bg-orange-500/15 mb-4">
                 <Icon name="warning" size={28} className="text-orange-700" />
               </div>
-              <h3 className="text-xl font-semibold text-text-primary mb-2">
+              <h3 className="text-sm font-semibold text-text-primary mb-2">
                 シフト外のトレーナー
               </h3>
               <p className="text-sm text-text-secondary mb-6 leading-relaxed">

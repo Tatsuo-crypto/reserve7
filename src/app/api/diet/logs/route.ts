@@ -142,7 +142,9 @@ export async function POST(req: NextRequest) {
 
         if (result.error) throw result.error;
 
-        if (token) await recordDietMemberUpdate(userId);
+        if (session?.user?.role !== 'ADMIN' && session?.user?.role !== 'TRAINER' && Object.keys(filteredNutrients).length > 0) {
+            await recordDietMemberUpdate(userId);
+        }
 
         return NextResponse.json({ success: true, data: result.data });
     } catch (error: any) {

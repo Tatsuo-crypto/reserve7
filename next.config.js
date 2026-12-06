@@ -2,6 +2,8 @@
 const isProduction = process.env.NODE_ENV === 'production'
 
 const baseConfig = {
+  // Keep the preview server independent of production build output.
+  distDir: process.env.NEXT_DIST_DIR || '.next',
   poweredByHeader: false,
   // 本番ビルドの最適化
   swcMinify: true,

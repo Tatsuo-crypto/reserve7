@@ -114,19 +114,19 @@ function NavigationContent() {
   }
 
   return (
-    <header className="fixed left-0 right-0 top-0 z-50 h-16 border-b border-border-subtle bg-surface-raised/95 backdrop-blur-md">
-      <div className="max-w-7xl mx-auto px-4 h-full flex items-center justify-between relative">
+    <header className="fixed left-0 right-0 top-0 z-50 h-14 border-b border-border-subtle bg-surface-raised/95 backdrop-blur-md">
+      <div className="relative mx-auto grid h-full max-w-7xl grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-2 px-3 sm:px-4">
         {/* Left: Store Switcher or Back Button */}
-        <div className="z-10 flex min-w-[44px] justify-start">
+        <div className="z-10 flex min-w-0 justify-start">
           {isSubPage ? (
             <Button
               type="button"
               variant="ghost"
               onClick={handleBack}
-              className="w-12 h-12 flex items-center justify-center p-0 text-text-secondary bg-transparent border-0 shadow-none transition-all active:scale-90 hover:text-text-primary"
+              className="w-11 h-11 flex items-center justify-center p-0 text-text-secondary bg-transparent border-0 shadow-none transition-colors hover:text-text-primary"
               aria-label="戻る"
             >
-              <Icon name="chevronLeft" size={34} />
+              <Icon name="chevronLeft" size={26} />
             </Button>
           ) : session?.user?.role === 'ADMIN' ? (
             <StoreSwitcher defaultStoreName={getStoreDisplayName(session.user.email)} />
@@ -134,24 +134,24 @@ function NavigationContent() {
         </div>
 
         {/* Center: Dynamic Page Title */}
-        <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
-          <h1 className="text-xl font-normal text-text-primary tracking-tight whitespace-nowrap pointer-events-auto">
+        <div className="flex min-w-0 max-w-[48vw] items-center justify-center">
+          <h1 className="truncate text-xl font-normal text-text-primary">
             {getPageTitle()}
           </h1>
         </div>
 
         {/* Right: Menu / Account Pill */}
-        <div className="z-10 relative flex justify-end min-w-[44px]">
+        <div className="z-10 relative flex min-w-0 justify-end">
           {session?.user?.role === 'ADMIN' ? (
             <>
               <Button
                 type="button"
                 variant="ghost"
                 onClick={() => setIsMenuOpen((value) => !value)}
-                className="w-12 h-12 flex items-center justify-center p-0 text-text-secondary bg-transparent border-0 shadow-none transition-all active:scale-90 hover:text-text-primary"
+                className="w-11 h-11 flex items-center justify-center p-0 text-text-secondary bg-transparent border-0 shadow-none transition-colors hover:text-text-primary"
                 aria-label="メニュー"
               >
-                <Icon name="menu" size={34} />
+                <Icon name="menu" size={22} />
               </Button>
 
               {isMenuOpen && (
@@ -198,12 +198,12 @@ function NavigationContent() {
                type="button"
                variant="ghost"
                onClick={handleLogout}
-               className="h-10 px-4 flex items-center gap-1 bg-surface-raised rounded-full shadow-sm border border-border-subtle transition-all active:scale-95"
+               className="min-w-0 max-w-full h-9 px-2.5 flex items-center gap-1 bg-surface-base rounded-full border-0 shadow-none transition-colors"
              >
-               <span className="whitespace-nowrap text-sm font-normal text-text-secondary">
+               <span className="truncate text-xs font-normal text-text-secondary">
                  {formatName(session.user.name, session.user.role)}
                </span>
-               <div className={`ml-1 px-2 py-0.5 rounded-full text-xs font-normal whitespace-nowrap ${
+               <div className={`hidden shrink-0 px-2 py-0.5 rounded-full text-[11px] font-normal whitespace-nowrap sm:block ${
                  session.user.role === 'TRAINER' ? 'bg-brand-500 text-white' : 'bg-surface-overlay text-text-primary'
                }`}>
                  {session.user.role === 'TRAINER' ? 'トレーナー' : '会員'}

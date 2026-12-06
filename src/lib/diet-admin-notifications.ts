@@ -42,7 +42,7 @@ export async function recordDietMemberUpdate(userId: string) {
     const now = new Date().toISOString()
 
     await Promise.all(admins.map(async admin => {
-      const { data: existing } = await supabaseAdmin
+      const { data: existing, error: lookupError } = await supabaseAdmin
         .from('user_notifications')
         .select('id')
         .eq('user_id', admin.id)
@@ -52,25 +52,30 @@ export async function recordDietMemberUpdate(userId: string) {
         .limit(1)
         .maybeSingle()
 
+      if (lookupError) throw lookupError
+
       if (existing) {
-        await supabaseAdmin
+        const { error } = await supabaseAdmin
           .from('user_notifications')
           .update({
             title: `${member.full_name}さんが記録しました`,
             body: 'ダイエット記録が更新されました',
             created_at: now,
+            read_at: null,
           })
           .eq('id', existing.id)
+        if (error) throw error
         return
       }
 
-      await supabaseAdmin.from('user_notifications').insert({
+      const { error } = await supabaseAdmin.from('user_notifications').insert({
         user_id: admin.id,
         title: `${member.full_name}さんが記録しました`,
         body: 'ダイエット記録が更新されました',
         url,
         category: 'diet_update',
       })
+      if (error) throw error
     }))
   } catch (error) {
     // 会員の記録保存は通知の失敗で止めない。

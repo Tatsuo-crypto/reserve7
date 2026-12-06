@@ -80,11 +80,11 @@ export async function GET(request: NextRequest) {
         .maybeSingle(),
       supabaseAdmin
         .from('reservations')
-        .select('id, title, start_time, end_time, notes, created_at')
+        .select('id, title, start_time, end_time, notes, created_at, calendar_id')
         .eq('client_id', user.id)
         .gte('start_time', nowISO)
         .order('start_time', { ascending: true })
-        .limit(1),
+        .limit(20),
       supabaseAdmin
         .from('online_lessons')
         .select('id, title, meet_url, description, day_of_week, start_time, end_time, difficulty')
@@ -116,6 +116,7 @@ export async function GET(request: NextRequest) {
       goals: goalsResult.data || [],
       todayDietLog: dietLogResult.data || null,
       nextReservation: reservationResult.data?.[0] || null,
+      futureReservations: reservationResult.data || [],
       todayLesson,
     })
   } catch (error: any) {

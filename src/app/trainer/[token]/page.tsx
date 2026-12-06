@@ -2,7 +2,6 @@
 
 import { useEffect, useState, Suspense } from 'react'
 import { useParams, useRouter } from 'next/navigation'
-import { getStoreDisplayName } from '@/lib/auth-utils'
 import CalendarView from '@/components/CalendarView'
 import Button from '@/components/ui/Button'
 import Icon from '@/components/ui/icons'
@@ -26,7 +25,6 @@ export default function TrainerDashboardPage() {
   const [error, setError] = useState<string | null>(null)
   const [viewMode, setViewMode] = useState<'month' | 'timeline'>('month')
   const [calendarKey, setCalendarKey] = useState(0)
-  const [selectedStoreId, setSelectedStoreId] = useState('')
 
   useEffect(() => {
     const fetchTrainer = async () => {
@@ -42,7 +40,6 @@ export default function TrainerDashboardPage() {
         }
         const data = await response.json()
         setTrainer(data.trainer)
-        setSelectedStoreId(data.trainer.storeId)
 
       } catch (err) {
         console.error('Error fetching trainer:', err)
@@ -87,68 +84,45 @@ export default function TrainerDashboardPage() {
     setViewMode('month')
   }
 
-  const handleStoreChange = (storeId: string) => {
-    setSelectedStoreId(storeId)
-    setCalendarKey(prev => prev + 1)
-    setViewMode('month')
-  }
-
   return (
     <ConsentGate subjectType="trainer_staff" subjectId={trainer?.id}>
     <div className="min-h-screen bg-surface-base">
       {/* Top Navigation */}
-      <header className="fixed left-0 right-0 top-0 z-50 h-16 border-b border-border-subtle bg-surface-raised/95 backdrop-blur-md">
-        <div className="max-w-7xl mx-auto px-4 h-full flex items-center justify-between relative">
+      <header className="fixed left-0 right-0 top-0 z-50 h-14 border-b border-border-subtle bg-surface-raised/95 backdrop-blur-md">
+        <div className="relative mx-auto grid h-full max-w-7xl grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-2 px-3 sm:px-4">
           {/* Left: Spacer */}
-          <div className="min-w-[44px]">
+          <div className="min-w-0">
             {viewMode === 'timeline' && (
               <Button
                 type="button"
                 variant="ghost"
                 onClick={handleBackToMonth}
-                className="w-10 h-10 flex items-center justify-center p-0 text-brand-500 bg-surface-raised rounded-full shadow-sm border border-border-subtle transition-all active:scale-90"
+                aria-label="月表示に戻る"
+                title="月表示に戻る"
+                className="w-11 h-11 flex items-center justify-center p-0 text-text-secondary bg-transparent border-0 shadow-none transition-colors"
               >
-                <Icon name="chevronLeft" size={24} />
+                <Icon name="chevronLeft" size={26} />
               </Button>
             )}
           </div>
 
-          {/* Center: Title (Empty as requested) */}
-          <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
-            <h1 className="text-xl font-semibold text-text-primary tracking-tight whitespace-nowrap pointer-events-auto">
-              {viewMode === 'timeline' ? '予約詳細' : ''}
-            </h1>
+          <div className="min-w-0 max-w-[48vw] text-center">
+            <h1 className="truncate text-base font-medium text-text-primary">担当予定</h1>
+            <p className="truncate text-[10px] font-normal text-text-muted">{trainer.name}</p>
           </div>
 
           {/* Right: Account Pill */}
-          <div className="z-10 flex justify-end min-w-[44px]">
-            <div className="h-10 px-4 flex items-center gap-1 bg-surface-raised rounded-full shadow-sm border border-border-subtle transition-all">
-              <span className="whitespace-nowrap text-sm font-normal text-text-secondary">
-                {trainer.name}
-              </span>
-              <div className="ml-1 px-2 py-0.5 rounded-full text-xs font-normal whitespace-nowrap bg-brand-500 text-white">
-                トレーナー
-              </div>
-            </div>
+          <div className="z-10 flex min-w-0 justify-end">
+            <Button type="button" variant="ghost" aria-label="予約を作成" title="予約を作成"
+              onClick={() => router.push(`/admin/reservations/new?trainerToken=${encodeURIComponent(token)}&trainerId=${trainer.id}&storeId=${trainer.storeId}`)}
+              className="flex h-11 w-11 items-center justify-center rounded-full p-0 text-brand-600">
+              <Icon name="plus" size={24} />
+            </Button>
           </div>
         </div>
       </header>
 
-      <div className="w-full pt-20 pb-28">
-        <div className="mx-auto mb-4 max-w-md px-4">
-          <div className="flex items-center gap-1 rounded-2xl border border-border-subtle bg-surface-raised p-1">
-            {(trainer.stores || [{ id: trainer.storeId, name: getStoreDisplayName(trainer.storeId) }]).map(store => (
-              <button
-                key={store.id}
-                type="button"
-                onClick={() => handleStoreChange(store.id)}
-                className={`min-w-0 flex-1 rounded-xl px-3 py-2 text-sm font-normal transition-colors ${selectedStoreId === store.id ? 'bg-brand-500 text-white' : 'text-text-muted hover:text-text-primary'}`}
-              >
-                {store.name.includes('1号') ? '1号店' : store.name.includes('2号') ? '2号店' : store.name}
-              </button>
-            ))}
-          </div>
-        </div>
+      <div className="w-full pt-[4.5rem] pb-28">
         {/* Calendar Content */}
         <Suspense fallback={<div className="p-8 text-center">読み込み中...</div>}>
           <CalendarView 
@@ -156,7 +130,7 @@ export default function TrainerDashboardPage() {
             onViewModeChange={setViewMode}
             onBackToMonth={handleBackToMonth}
             trainerToken={token}
-            calendarStoreId={selectedStoreId}
+            personalTrainerId={trainer.id}
           />
         </Suspense>
       </div>

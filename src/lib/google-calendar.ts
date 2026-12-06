@@ -1,5 +1,7 @@
 import { google } from 'googleapis'
 import { env } from './env'
+import { getReservationCalendarColor } from './reservation-calendar-color'
+import { getReservationStore } from './reservation-store'
 
 export class GoogleCalendarService {
   private calendar: any
@@ -29,36 +31,76 @@ export class GoogleCalendarService {
     }
   }
 
-  private async findMatchingEvent(calendarId: string, event: any): Promise<string | null> {
+  private async findMatchingEvent(calendarId: string, event: any, legacySummary?: string): Promise<string | null> {
     if (!this.calendar) return null
 
     try {
-      const response = await this.calendar.events.list({
-        calendarId,
-        timeMin: event.start.dateTime,
-        timeMax: event.end.dateTime,
-        singleEvents: true,
-        showDeleted: false,
-        maxResults: 10,
-      })
+      let pageToken: string | undefined
+      do {
+        const response = await this.calendar.events.list({
+          calendarId,
+          timeMin: event.start.dateTime,
+          timeMax: event.end.dateTime,
+          singleEvents: true,
+          showDeleted: false,
+          maxResults: 250,
+          pageToken,
+        })
 
-      const match = (response.data.items || []).find((item: any) => {
-        return item.status !== 'cancelled'
-          && item.summary === event.summary
-          && item.start?.dateTime === event.start.dateTime
-          && item.end?.dateTime === event.end.dateTime
-      })
+        const match = (response.data.items || []).find((item: any) => {
+          return item.status !== 'cancelled'
+            && (item.summary === event.summary || (legacySummary !== undefined && item.summary === legacySummary))
+            && Date.parse(item.start?.dateTime) === Date.parse(event.start.dateTime)
+            && Date.parse(item.end?.dateTime) === Date.parse(event.end.dateTime)
+        })
 
-      return match?.id || null
+        if (match?.id) return match.id
+        pageToken = response.data.nextPageToken || undefined
+      } while (pageToken)
+      return null
     } catch (error) {
       console.error('Failed to check duplicate Google Calendar event:', error instanceof Error ? error.message : error)
-      return null
+      throw error
     }
   }
 
-  /**
-   * Create a calendar event for a reservation
-   */
+  private async syncTrainerEvent(reservation: {
+    reservationId?: string
+    title: string
+    calendarId: string
+    trainerCalendarEmail?: string | null
+    trainerExternalEventId?: string | null
+  }, event: any): Promise<string | undefined> {
+    const calendarId = reservation.trainerCalendarEmail?.trim()
+    if (!calendarId || calendarId.toLowerCase() === reservation.calendarId.toLowerCase()) return undefined
+
+    const store = getReservationStore(reservation.calendarId)
+    const { colorId: _sharedColor, ...baseEvent } = event
+    const trainerEvent = {
+      ...baseEvent,
+      status: 'confirmed',
+      summary: store ? `【${store.name}】${reservation.title.replace(/^【[12]号店】/, '')}` : reservation.title,
+      ...(store ? { colorId: store.googleColorId } : {}),
+    }
+    let eventId = reservation.trainerExternalEventId
+    if (eventId) {
+      try {
+        await this.calendar.events.update({ calendarId, eventId, requestBody: trainerEvent, sendUpdates: 'none' })
+        return eventId
+      } catch (error: any) {
+        if (error?.code !== 404 && error?.response?.status !== 404 && error?.code !== 410 && error?.response?.status !== 410) throw error
+      }
+    }
+    // Older events did not have a store prefix. Reuse them rather than adding a second copy.
+    eventId = await this.findMatchingEvent(calendarId, trainerEvent, reservation.title)
+    if (eventId) {
+      await this.calendar.events.patch({ calendarId, eventId, requestBody: trainerEvent, sendUpdates: 'none' })
+      return eventId
+    }
+    return this.insertEvent(calendarId, trainerEvent, this.buildEventId('t', reservation.reservationId), true)
+  }
+
+  /** Create the shared event and a store-colored copy on the assigned trainer's calendar. */
   async createEvent(reservation: {
     reservationId?: string
     title: string
@@ -76,12 +118,15 @@ export class GoogleCalendarService {
       throw new Error('Google Calendar service not initialized')
     }
 
+    const store = getReservationStore(reservation.calendarId)
     const event: any = {
       summary: reservation.title,
       description: [
+        store ? `店舗：${store.fullName}` : '',
         `会員: ${reservation.clientName} (${reservation.clientEmail})`,
         reservation.notes ? `メモ: ${reservation.notes}` : '',
       ].filter(Boolean).join('\n'),
+      ...(store ? { location: store.fullName } : {}),
       start: {
         dateTime: reservation.startTime,
         timeZone: 'Asia/Tokyo',
@@ -93,6 +138,8 @@ export class GoogleCalendarService {
     }
 
     try {
+      const colorId = await getReservationCalendarColor(reservation.calendarId, reservation.reservationId)
+      if (colorId !== undefined) event.colorId = colorId
       const eventIdForInsert = this.buildEventId('r', reservation.reservationId)
       const existingEventId = await this.findMatchingEvent(reservation.calendarId, event)
       if (existingEventId) {
@@ -105,23 +152,19 @@ export class GoogleCalendarService {
       if (!eventId) {
         eventId = await this.insertEvent(reservation.calendarId, event, eventIdForInsert)
         console.log(`✅ Google Calendar event created: ${eventId}`)
+      } else if (colorId !== undefined) {
+        await this.calendar.events.patch({
+          calendarId: reservation.calendarId,
+          eventId,
+          requestBody: { colorId },
+          sendUpdates: 'none',
+        })
       }
 
-      // トレーナーのカレンダーにも直接イベントを作成
-      if (reservation.trainerCalendarEmail && reservation.trainerCalendarEmail.trim() !== '') {
-        try {
-          const existingTrainerEventId = await this.findMatchingEvent(reservation.trainerCalendarEmail, event)
-          if (existingTrainerEventId) {
-            trainerEventId = existingTrainerEventId
-            console.log(`ℹ️ Reusing existing trainer calendar event: ${reservation.trainerCalendarEmail} (${trainerEventId})`)
-          } else {
-            const trainerEventIdForInsert = this.buildEventId('t', reservation.reservationId)
-            trainerEventId = await this.insertEvent(reservation.trainerCalendarEmail, event, trainerEventIdForInsert)
-            console.log(`✅ Trainer calendar event created: ${reservation.trainerCalendarEmail} (${trainerEventId})`)
-          }
-        } catch (trainerError) {
-          console.error(`⚠️ Failed to create event on trainer calendar (${reservation.trainerCalendarEmail}):`, trainerError instanceof Error ? trainerError.message : trainerError)
-        }
+      try {
+        trainerEventId = await this.syncTrainerEvent(reservation, event)
+      } catch (error) {
+        throw Object.assign(new Error(`Trainer calendar sync failed: ${error instanceof Error ? error.message : String(error)}`), { sharedEventId: eventId })
       }
 
       return { eventId: eventId!, trainerEventId }
@@ -138,7 +181,7 @@ export class GoogleCalendarService {
     return safeId ? `${prefix}${safeId}` : undefined
   }
 
-  private async insertEvent(calendarId: string, event: any, eventId?: string): Promise<string> {
+  private async insertEvent(calendarId: string, event: any, eventId?: string, personalEvent = false): Promise<string> {
     const requestBody = eventId ? { ...event, id: eventId } : event
 
     try {
@@ -155,6 +198,20 @@ export class GoogleCalendarService {
       return response.data.id
     } catch (error: any) {
       if (eventId && (error?.code === 409 || error?.response?.status === 409)) {
+        const existing = await this.calendar.events.get({ calendarId, eventId })
+        if (personalEvent) {
+          await this.calendar.events.patch({ calendarId, eventId, requestBody: event, sendUpdates: 'none' })
+          return eventId
+        }
+        if (existing.data.status === 'cancelled'
+          || existing.data.summary !== event.summary
+          || Date.parse(existing.data.start?.dateTime) !== Date.parse(event.start.dateTime)
+          || Date.parse(existing.data.end?.dateTime) !== Date.parse(event.end.dateTime)) {
+          throw new Error('Existing Google Calendar event differs from the reservation; manual review required')
+        }
+        if (event.colorId !== undefined) {
+          await this.calendar.events.patch({ calendarId, eventId, requestBody: { colorId: event.colorId }, sendUpdates: 'none' })
+        }
         return eventId
       }
 
@@ -220,6 +277,7 @@ export class GoogleCalendarService {
    * Update a calendar event
    */
   async updateEvent(eventId: string, reservation: {
+    reservationId?: string
     title: string
     startTime: string
     endTime: string
@@ -229,17 +287,21 @@ export class GoogleCalendarService {
     calendarId: string
     memberCalendarEmail?: string | null
     trainerCalendarEmail?: string | null
-  }): Promise<void> {
+    trainerExternalEventId?: string | null
+  }): Promise<{ trainerEventId?: string }> {
     if (!this.calendar) {
       throw new Error('Google Calendar service not initialized')
     }
 
+    const store = getReservationStore(reservation.calendarId)
     const event: any = {
       summary: reservation.title,
       description: [
+        store ? `店舗：${store.fullName}` : '',
         `会員: ${reservation.clientName} (${reservation.clientEmail})`,
         reservation.notes ? `メモ: ${reservation.notes}` : '',
       ].filter(Boolean).join('\n'),
+      ...(store ? { location: store.fullName } : {}),
       start: {
         dateTime: reservation.startTime,
         timeZone: 'Asia/Tokyo',
@@ -251,6 +313,8 @@ export class GoogleCalendarService {
     }
 
     try {
+      const colorId = await getReservationCalendarColor(reservation.calendarId, reservation.reservationId)
+      if (colorId !== undefined) event.colorId = colorId
       await this.calendar.events.update({
         calendarId: reservation.calendarId,
         eventId: eventId,
@@ -259,6 +323,8 @@ export class GoogleCalendarService {
       })
       
       console.log(`✅ Google Calendar event updated: ${eventId}`)
+      const trainerEventId = await this.syncTrainerEvent(reservation, event)
+      return { trainerEventId }
 
     } catch (error) {
       console.error('Google Calendar event update error:', error)

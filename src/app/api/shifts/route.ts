@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 export const dynamic = 'force-dynamic'
 import { supabaseAdmin } from '@/lib/supabase'
 import { getAuthenticatedUser, createErrorResponse, createSuccessResponse } from '@/lib/api-utils'
+import { findBookingStore } from '@/lib/booking-store'
 
 export async function GET(request: NextRequest) {
   try {
@@ -70,6 +71,12 @@ export async function GET(request: NextRequest) {
 
     if (!storeId) {
        return createErrorResponse('店舗情報が見つかりません', 400)
+    }
+    const requestedStoreId = searchParams.get('storeId')
+    if (requestedStoreId && 'isTrainer' in user && user.isTrainer) {
+      const store = await findBookingStore(requestedStoreId)
+      if (!store) return createErrorResponse('店舗が見つかりません', 404)
+      storeId = store.id
     }
 
     // If trainerId is specified, check that specific trainer's shifts (cross-store)

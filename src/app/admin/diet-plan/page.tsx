@@ -13,6 +13,7 @@ import { calculateAragonPlan, caloriesFromMacros, NEAT_LEVELS } from '@/lib/util
 import { getGoalForDate } from '@/lib/utils/dietDayType'
 import Button from '@/components/ui/Button'
 import Icon from '@/components/ui/icons'
+import useDietUpdates from '@/hooks/useDietUpdates'
 
 const PanelLoading = () => (
     <div className="flex h-56 items-center justify-center">
@@ -290,7 +291,7 @@ function DietPlanPageContent() {
     const searchParams = useSearchParams()
     const [members, setMembers] = useState<Member[]>([])
     const [loadingMembers, setLoadingMembers] = useState(true)
-    const [unreadMemberIds, setUnreadMemberIds] = useState<string[]>([])
+    const { unreadMemberIds, setUnreadMemberIds } = useDietUpdates(status === 'authenticated')
     const [searchTerm, setSearchTerm] = useState('')
     const [selectedMember, setSelectedMember] = useState<Member | null>(null)
     
@@ -502,14 +503,7 @@ function DietPlanPageContent() {
     useEffect(() => {
         const fetchMembers = async () => {
             try {
-                const [response, updatesResponse] = await Promise.all([
-                    fetch('/api/admin/members?diet_only=true'),
-                    fetch('/api/admin/diet-updates', { cache: 'no-store' }),
-                ])
-                if (updatesResponse.ok) {
-                    const updates = await updatesResponse.json()
-                    setUnreadMemberIds(updates.unreadMemberIds || [])
-                }
+                const response = await fetch('/api/admin/members?diet_only=true')
                 if (response.ok) {
                     const text = await response.text()
                     if (text) {
@@ -555,15 +549,17 @@ function DietPlanPageContent() {
 
     useEffect(() => {
         if (!selectedMember) return
-        setUnreadMemberIds(prev => prev.filter(id => id !== selectedMember.id))
         fetch('/api/admin/diet-updates', {
             method: 'PATCH',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ memberId: selectedMember.id }),
         }).then(response => {
-            if (response.ok) window.dispatchEvent(new Event('reserve7:diet-updates-changed'))
+            if (response.ok) {
+                setUnreadMemberIds(prev => prev.filter(id => id !== selectedMember.id))
+                window.dispatchEvent(new Event('reserve7:diet-updates-changed'))
+            }
         }).catch(() => undefined)
-    }, [selectedMember])
+    }, [selectedMember, setUnreadMemberIds])
 
     // K-2/K-4: 「現在の目標設定」インライン保存とモーダル保存（新規作成・履歴編集）の両方から呼ぶ共通処理
     const saveGoalPlan = async (values: GoalFormValues, targetHabitTargets: HabitTargetsValues): Promise<boolean> => {
@@ -972,7 +968,7 @@ function DietPlanPageContent() {
                                         </div>
                                     </div>
                                     {unreadMemberIds.includes(member.id) && (
-                                        <span className="flex h-6 min-w-6 items-center justify-center rounded-full bg-brand-500 px-1.5 text-xs font-semibold text-white">1</span>
+                                        <span className="shrink-0 rounded-full bg-brand-500/15 px-2 py-1 text-xs text-brand-600">未確認</span>
                                     )}
                                     <div className="text-xs font-normal text-text-muted bg-surface-base px-4 py-2 rounded-full group-hover:bg-brand-500 group-hover:text-white transition-all uppercase tracking-widest">選択</div>
                                 </Button>

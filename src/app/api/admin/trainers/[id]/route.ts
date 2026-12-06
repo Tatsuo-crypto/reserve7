@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 export const dynamic = 'force-dynamic'
 import { supabaseAdmin } from '@/lib/supabase'
 import { requireAdminAuth, handleApiError } from '@/lib/api-utils'
+import { isGoogleEventColorId } from '@/lib/google-calendar-colors'
 
 // PUT /api/admin/trainers/[id] - update trainer fields
 export async function PUT(request: NextRequest, { params }: { params: { id: string } }) {
@@ -11,6 +12,10 @@ export async function PUT(request: NextRequest, { params }: { params: { id: stri
 
     const body = await request.json()
     const { fullName, email, storeId, status, phone, notes, googleCalendarId } = body
+    const googleCalendarColorId = body?.googleCalendarColorId
+    if (googleCalendarColorId !== undefined && googleCalendarColorId !== null && !isGoogleEventColorId(googleCalendarColorId)) {
+      return NextResponse.json({ error: 'Googleカレンダーの色を選択してください' }, { status: 400 })
+    }
 
     const updates: any = {}
     if (typeof fullName === 'string') updates.full_name = fullName
@@ -23,6 +28,7 @@ export async function PUT(request: NextRequest, { params }: { params: { id: stri
     if (typeof phone === 'string' || phone === null) updates.phone = phone
     if (typeof notes === 'string' || notes === null) updates.notes = notes
     if (typeof googleCalendarId === 'string' || googleCalendarId === null) updates.google_calendar_id = googleCalendarId
+    if (googleCalendarColorId !== undefined) updates.google_calendar_color_id = googleCalendarColorId
     if (typeof body?.payrollEnabled === 'boolean') updates.payroll_enabled = body.payrollEnabled
     if (body?.dailyTransportationCost !== undefined) {
       const dailyTransportationCost = Number(body.dailyTransportationCost)

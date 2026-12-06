@@ -6,6 +6,7 @@ import EmptyState from '@/components/ui/EmptyState'
 import Icon from '@/components/ui/icons'
 import { SkeletonCard } from '@/components/ui/Skeleton'
 import { fetchJsonCached } from '@/lib/client-fetch-cache'
+import ReservationStoreBadge from '@/components/ReservationStoreBadge'
 
 interface Reservation {
     id: string
@@ -14,6 +15,7 @@ interface Reservation {
     end_time: string
     notes: string | null
     created_at: string
+    calendar_id?: string
 }
 
 interface ReservationTabProps {
@@ -87,6 +89,7 @@ export default function ReservationTab({ token, userName }: ReservationTabProps)
                             <div className="min-w-0">
                                 <p className="text-xl font-semibold text-text-primary">{formatTitle(nextReservation.title, userName)}</p>
                                 <p className="mt-1 text-sm font-normal tabular-nums text-text-secondary">{formatDate(nextReservation.start_time)}</p>
+                                <div className="mt-2"><ReservationStoreBadge calendarId={nextReservation.calendar_id} /></div>
                             </div>
                             <span className="shrink-0 rounded-full bg-brand-500/15 px-3 py-1 text-xs font-normal text-brand-600">
                                 予約済み
@@ -142,6 +145,7 @@ function ReservationRow({ reservation, userName, muted = false }: { reservation:
                 <div className="min-w-0">
                     <p className="text-sm font-semibold text-text-primary">{formatTitle(reservation.title, userName)}</p>
                     <p className="mt-0.5 text-xs tabular-nums text-text-muted">{formatDate(reservation.start_time)}</p>
+                    <div className="mt-2"><ReservationStoreBadge calendarId={reservation.calendar_id} /></div>
                 </div>
                 <Icon name="calendar" size={18} className="shrink-0 text-text-muted" />
             </div>
@@ -151,8 +155,8 @@ function ReservationRow({ reservation, userName, muted = false }: { reservation:
 
 function SectionTitle({ children }: { children: React.ReactNode }) {
     return (
-        <h2 className="flex items-center gap-2 text-left text-xl font-semibold text-text-primary">
-            <span className="h-5 w-1 rounded-full bg-brand-500" />
+        <h2 className="flex items-center gap-2 text-left text-sm font-normal text-text-secondary">
+            <span className="h-4 w-1 rounded-full bg-brand-500" />
             <span>{children}</span>
         </h2>
     )

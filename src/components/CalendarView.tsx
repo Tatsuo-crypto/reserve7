@@ -1,11 +1,13 @@
 'use client'
 
-import { useState, useEffect, useMemo, useCallback, useRef } from 'react'
+import { useState, useEffect, useLayoutEffect, useMemo, useCallback, useRef } from 'react'
 import TimelineView from './TimelineView'
 import { useStoreChange } from '@/hooks/useStoreChange'
 import Icon from '@/components/ui/icons'
 import Button from '@/components/ui/Button'
+import { getReservationStore, RESERVATION_STORES } from '@/lib/reservation-store'
 import { reservationChipClass, RESERVATION_LEGEND_ORDER, RESERVATION_LEGEND_CLASSES, RESERVATION_LEGEND_LABELS } from '@/lib/reservation-colors'
+import { calendarLabelLayout, CALENDAR_LABEL_FONT_SIZE, CALENDAR_LABEL_MIN_HEIGHT, type CalendarLabelLayout } from '@/lib/calendar-label-layout'
 
 /**
  * BF-2: 1マスに何枚のチップが入るかの計算。
@@ -21,19 +23,17 @@ import { reservationChipClass, RESERVATION_LEGEND_ORDER, RESERVATION_LEGEND_CLAS
  */
 const CELL_PADDING_Y = 4   // p-[2px] の上下
 const DAY_NUMBER_H = 18    // 日付の数字 h-4(16px) + mb-0.5(2px)
-const CHIP_H = 13          // h-[13px]
-const CHIP_GAP = 1         // space-y-[1px]
+const CHIP_H = CALENDAR_LABEL_MIN_HEIGHT
+const CHIP_GAP = 2
 const MIN_VISIBLE_CHIPS = 4
 
-const rowHeightForChips = (chips: number) =>
-  CELL_PADDING_Y + DAY_NUMBER_H + chips * CHIP_H + (chips - 1) * CHIP_GAP
+const rowHeightForChips = (chips: number, chipHeight = CHIP_H) =>
+  CELL_PADDING_Y + DAY_NUMBER_H + chips * chipHeight + (chips - 1) * CHIP_GAP
 
-const MIN_ROW_HEIGHT = rowHeightForChips(MIN_VISIBLE_CHIPS)
-
-const chipCapacity = (rowHeight: number) =>
+const chipCapacity = (rowHeight: number, chipHeight = CHIP_H) =>
   Math.max(
     MIN_VISIBLE_CHIPS,
-    Math.floor((rowHeight - CELL_PADDING_Y - DAY_NUMBER_H + CHIP_GAP) / (CHIP_H + CHIP_GAP))
+    Math.floor((rowHeight - CELL_PADDING_Y - DAY_NUMBER_H + CHIP_GAP) / (chipHeight + CHIP_GAP))
   )
 
 interface Reservation {
@@ -44,6 +44,7 @@ interface Reservation {
   notes?: string
   memo?: string
   trainerId?: string
+  calendarId?: string
   client: {
     id: string
     fullName: string
@@ -80,6 +81,7 @@ interface CalendarEvent {
   plan?: string
   notes?: string
   trainerId?: string
+  calendarId?: string
 }
 
 interface CalendarViewProps {
@@ -87,6 +89,7 @@ interface CalendarViewProps {
   onBackToMonth?: () => void
   trainerToken?: string | null
   calendarStoreId?: string | null
+  personalTrainerId?: string | null
 }
 
 interface Trainer {
@@ -96,6 +99,7 @@ interface Trainer {
 }
 
 type CalendarApiData = {
+  calendarId?: string
   reservations: Reservation[]
   shifts: Shift[]
   templates: ShiftTemplate[]
@@ -140,6 +144,8 @@ async function fetchCalendarPayload(url: string, cacheKey: string, force = false
       const result = await response.json()
       const data = result.data || result
       return {
+        calendarId: data.calendarId,
+        weekStartsOn: data.weekStartsOn,
         reservations: data.reservations || [],
         shifts: data.shifts || [],
         templates: data.templates || [],
@@ -161,7 +167,7 @@ async function fetchCalendarPayload(url: string, cacheKey: string, force = false
   return promise
 }
 
-export default function CalendarView({ onViewModeChange, onBackToMonth, trainerToken, calendarStoreId }: CalendarViewProps = {}) {
+export default function CalendarView({ onViewModeChange, onBackToMonth, trainerToken, calendarStoreId, personalTrainerId }: CalendarViewProps = {}) {
   const [currentDate, setCurrentDate] = useState(new Date())
   const [events, setEvents] = useState<CalendarEvent[]>([])
   const [shifts, setShifts] = useState<Shift[]>([])
@@ -174,8 +180,10 @@ export default function CalendarView({ onViewModeChange, onBackToMonth, trainerT
   const [viewMode, setViewMode] = useState<'month' | 'timeline'>('month')
   const [selectedDate, setSelectedDate] = useState<string>('')
   const [weekStartsOn, setWeekStartsOn] = useState<0 | 1>(1)
+  const [loadedCalendarId, setLoadedCalendarId] = useState<string>('')
+  const [reservationError, setReservationError] = useState<string | null>(null)
   const { count: storeChangeCount, currentStoreId } = useStoreChange()
-  const effectiveStoreId = trainerToken ? (calendarStoreId || 'default') : currentStoreId
+  const effectiveStoreId = personalTrainerId ? `mine:${personalTrainerId}` : trainerToken ? (calendarStoreId || 'default') : currentStoreId
   // BF-1: Googleカレンダーと同じく、月グリッドを画面の高さいっぱいに広げる。
   // 行の高さが可変になるので「1日に何件のチップが入るか」も可変になる。
   // 親ページの構造が3種類(dashboard / admin/calendar / trainer)あり、どれも
@@ -185,6 +193,8 @@ export default function CalendarView({ onViewModeChange, onBackToMonth, trainerT
   const legendRef = useRef<HTMLDivElement>(null)
   const [gridHeight, setGridHeight] = useState<number | null>(null)
   const [maxChipsPerDay, setMaxChipsPerDay] = useState(4)
+  const [labelLayouts, setLabelLayouts] = useState<Record<string, CalendarLabelLayout>>({})
+  const [maxChipHeight, setMaxChipHeight] = useState(CHIP_H)
 
   const lastFetchRef = useRef<{ key: string, at: number } | null>(null)
   const lastAvailabilityFetchRef = useRef<string | null>(null)
@@ -200,7 +210,7 @@ export default function CalendarView({ onViewModeChange, onBackToMonth, trainerT
   }, [])
 
   // タイトルから苗字と回数を抽出（例：「東條成美1/6」→「東條1/6」）
-  const formatReservationTitle = (title: string, plan?: string) => {
+  const formatReservationTitle = useCallback((title: string, plan?: string) => {
     if (!title) return ''
 
     // 「予約不可」などの特殊なタイトルはそのまま返す
@@ -222,7 +232,7 @@ export default function CalendarView({ onViewModeChange, onBackToMonth, trainerT
     }
 
     return title
-  }
+  }, [extractLastName])
 
   // Reset to month view when component mounts (e.g., after creating a reservation)
   useEffect(() => {
@@ -239,10 +249,11 @@ export default function CalendarView({ onViewModeChange, onBackToMonth, trainerT
     })
     if (trainerToken) {
       params.append('token', trainerToken)
-      if (calendarStoreId) params.append('storeId', calendarStoreId)
+      if (personalTrainerId) params.append('view', 'mine')
+      else if (calendarStoreId) params.append('storeId', calendarStoreId)
     }
     return params
-  }, [calendarStoreId, currentDate, trainerToken])
+  }, [calendarStoreId, currentDate, trainerToken, personalTrainerId])
 
   const applyReservations = useCallback((reservations: Reservation[]) => {
     setDebugInfo(`API Status: Calendar=200, ResCount=${reservations.length}`)
@@ -290,7 +301,8 @@ export default function CalendarView({ onViewModeChange, onBackToMonth, trainerT
           clientName: isTraining ? '研修' : isBlocked ? '予約不可' : isTrial ? '体験' : (isGuest ? 'Guest' : extractLastName(reservation.client.fullName)),
           plan: reservation.client.plan,
           notes: reservation.memo || reservation.notes || '',
-          trainerId: (reservation as any).trainerId
+          trainerId: reservation.trainerId,
+          calendarId: reservation.calendarId,
         }
       })
 
@@ -303,21 +315,30 @@ export default function CalendarView({ onViewModeChange, onBackToMonth, trainerT
   const fetchReservationsData = useCallback(async (force = false) => {
     try {
       setLoading(true)
+      setReservationError(null)
+      if (personalTrainerId) setEvents([])
 
-      const params = buildCalendarParams('reservations')
+      const params = buildCalendarParams(personalTrainerId ? 'all' : 'reservations')
       const queryString = params.toString()
       const cacheKey = `${queryString}:store=${effectiveStoreId || 'default'}:storeChange=${storeChangeCount}`
       const data = await fetchCalendarPayload(`/api/calendar?${queryString}`, cacheKey, force)
+      if (data.calendarId) setLoadedCalendarId(data.calendarId)
       if (data.weekStartsOn !== undefined) setWeekStartsOn(data.weekStartsOn)
       applyReservations(data.reservations)
+      if (personalTrainerId) {
+        setTrainers(data.trainers)
+        setShifts(data.shifts)
+        setTemplates(data.templates)
+      }
 
     } catch (error) {
       console.error('Failed to fetch calendar reservations:', error)
       setDebugInfo(`Fetch Error: ${error}`)
+      if (personalTrainerId) setReservationError('担当予定を取得できませんでした')
     } finally {
       setLoading(false)
     }
-  }, [applyReservations, buildCalendarParams, effectiveStoreId, storeChangeCount])
+  }, [applyReservations, buildCalendarParams, effectiveStoreId, storeChangeCount, personalTrainerId])
 
   const fetchAvailabilityData = useCallback(async (force = false) => {
     try {
@@ -343,11 +364,15 @@ export default function CalendarView({ onViewModeChange, onBackToMonth, trainerT
   }, [buildCalendarParams, effectiveStoreId, storeChangeCount])
 
   const fetchCalendarData = useCallback(async (force = false) => {
+    if (personalTrainerId) {
+      await fetchReservationsData(force)
+      return
+    }
     await Promise.all([
       fetchReservationsData(force),
       fetchAvailabilityData(force),
     ])
-  }, [fetchAvailabilityData, fetchReservationsData])
+  }, [fetchAvailabilityData, fetchReservationsData, personalTrainerId])
 
   // Get calendar data
   useEffect(() => {
@@ -359,23 +384,27 @@ export default function CalendarView({ onViewModeChange, onBackToMonth, trainerT
     }
     lastFetchRef.current = { key: fetchKey, at: Date.now() }
 
-    fetchReservationsData()
-  }, [currentDate, effectiveStoreId, fetchReservationsData, storeChangeCount, trainerToken])
+    fetchReservationsData(!!personalTrainerId)
+  }, [currentDate, effectiveStoreId, fetchReservationsData, storeChangeCount, trainerToken, personalTrainerId])
 
   useEffect(() => {
-    if (viewMode === 'timeline' && selectedDate && !availabilityLoading) {
+    if (!personalTrainerId && viewMode === 'timeline' && selectedDate && !availabilityLoading) {
       const range = getCalendarMonthRange(currentDate)
       const fetchKey = `${trainerToken || 'admin'}:${effectiveStoreId || 'default'}:${storeChangeCount}:${range.key}`
       if (lastAvailabilityFetchRef.current === fetchKey) return
       lastAvailabilityFetchRef.current = fetchKey
       void fetchAvailabilityData()
     }
-  }, [availabilityLoading, currentDate, effectiveStoreId, fetchAvailabilityData, selectedDate, storeChangeCount, trainerToken, viewMode])
+  }, [availabilityLoading, currentDate, effectiveStoreId, fetchAvailabilityData, selectedDate, storeChangeCount, trainerToken, viewMode, personalTrainerId])
 
   const handleCalendarSync = useCallback(async () => {
     if (syncing) return
     try {
       setSyncing(true)
+      if (personalTrainerId) {
+        await fetchCalendarData(true)
+        return
+      }
       const syncUrl = trainerToken
         ? `/api/reservations/sync?token=${trainerToken}`
         : `/api/reservations/sync`
@@ -394,7 +423,7 @@ export default function CalendarView({ onViewModeChange, onBackToMonth, trainerT
     } finally {
       setSyncing(false)
     }
-  }, [fetchCalendarData, syncing, trainerToken])
+  }, [fetchCalendarData, syncing, trainerToken, personalTrainerId])
 
   // Helper functions (memoized)
   const formatMonth = useCallback((date: Date) => {
@@ -430,34 +459,63 @@ export default function CalendarView({ onViewModeChange, onBackToMonth, trainerT
    * 下部ナビは fixed のためレイアウト上の高さを持たず、放っておくと凡例がナビの裏に隠れる
    * (オーナー指摘: 凡例が予約ボタンに被る)。data-bottom-nav を実測して必ず避ける。
    */
-  useEffect(() => {
-    const NAV_FAB_OVERHANG = 18 // 中央の丸ボタンがナビ上端から飛び出す分(-translate-y-4)
+  useLayoutEffect(() => {
     const BREATHING = 6
+    let cancelled = false
+    let previousWidth = 0
 
     const measure = () => {
       const grid = gridRef.current
       if (!grid) return
 
+      const gridStyle = getComputedStyle(grid)
+      const gridWidth = grid.getBoundingClientRect().width
+      previousWidth = gridWidth
+      const cellWidth = (gridWidth - parseFloat(gridStyle.borderLeftWidth)) / 7
+      // One cell border, 2px outer gaps and 2px inner padding on both sides.
+      const labelWidth = cellWidth - 1 - 8
+      const canvas = document.createElement('canvas')
+      const context = canvas.getContext('2d')
+      const layouts: Record<string, CalendarLabelLayout> = {}
+      let tallestChip = CHIP_H
+      if (context) {
+        context.font = `400 ${CALENDAR_LABEL_FONT_SIZE}px ${gridStyle.fontFamily}`
+        for (const event of events) {
+          const layout = calendarLabelLayout(formatReservationTitle(event.title, event.plan), labelWidth, value => context.measureText(value).width)
+          layouts[event.id] = layout
+          tallestChip = Math.max(tallestChip, layout.height)
+        }
+      }
+      setLabelLayouts(layouts)
+      setMaxChipHeight(tallestChip)
+
       const gridTop = grid.getBoundingClientRect().top
       const nav = document.querySelector('[data-bottom-nav]')
-      const navH = nav ? nav.getBoundingClientRect().height + NAV_FAB_OVERHANG : 0
+      const navH = nav ? window.innerHeight - nav.getBoundingClientRect().top : 0
       const legendH = legendRef.current?.getBoundingClientRect().height ?? 0
 
       const available = window.innerHeight - gridTop - legendH - navH - BREATHING
-      const height = Math.max(gridRowCount * MIN_ROW_HEIGHT, available)
+      const height = Math.max(gridRowCount * rowHeightForChips(MIN_VISIBLE_CHIPS, tallestChip), available)
 
       setGridHeight(height)
-      setMaxChipsPerDay(chipCapacity(height / gridRowCount))
+      setMaxChipsPerDay(chipCapacity(height / gridRowCount, tallestChip))
     }
 
     measure()
+    void document.fonts.ready.then(() => { if (!cancelled) measure() })
+    const observer = new ResizeObserver(() => {
+      if (gridRef.current && gridRef.current.getBoundingClientRect().width !== previousWidth) measure()
+    })
+    if (gridRef.current) observer.observe(gridRef.current)
     window.addEventListener('resize', measure)
     window.addEventListener('orientationchange', measure)
     return () => {
+      cancelled = true
+      observer.disconnect()
       window.removeEventListener('resize', measure)
       window.removeEventListener('orientationchange', measure)
     }
-  }, [gridRowCount, viewMode, loading])
+  }, [events, formatReservationTitle, gridRowCount, viewMode, loading])
 
   const eventsByDate = useMemo(() => {
     const grouped = new Map<string, CalendarEvent[]>()
@@ -548,10 +606,10 @@ export default function CalendarView({ onViewModeChange, onBackToMonth, trainerT
       days.push(
         <div
           key={day}
-          className={`min-h-0 p-[2px] overflow-hidden cursor-pointer flex flex-col bg-surface-raised hover:bg-surface-base ${cellBorder}`}
+          className={`min-h-0 py-[2px] overflow-hidden cursor-pointer flex flex-col bg-surface-raised hover:bg-surface-base ${cellBorder}`}
           onClick={() => handleDateClick(dateStr)}
         >
-          <div className="h-4 text-cell font-normal mb-0.5 flex-shrink-0 flex justify-start">
+          <div className="h-4 px-[2px] text-cell font-normal mb-0.5 flex-shrink-0 flex justify-start">
             {isToday ? (
               <div className="w-4 h-4 bg-brand-500 text-white rounded-full flex items-center justify-center text-cell font-normal">
                 {day}
@@ -562,18 +620,23 @@ export default function CalendarView({ onViewModeChange, onBackToMonth, trainerT
               </div>
             )}
           </div>
-          <div className="flex-1 min-h-0 overflow-hidden space-y-[1px]">
+          <div className="flex-1 min-h-0 overflow-hidden space-y-[2px]">
             {visibleEvents.map(event => {
               // BD-1: 配色は src/lib/reservation-colors.ts に集約(タイムラインと凡例で共通)
               const colorClass = reservationChipClass(event)
+              const label = labelLayouts[event.id] || { fontSize: CALENDAR_LABEL_FONT_SIZE, lines: [formatReservationTitle(event.title, event.plan)], height: CHIP_H }
 
               return (
                 <div
                   key={event.id}
-                  className={`h-[13px] min-w-0 text-cell px-[3px] flex items-center rounded-[3px] truncate font-normal ${colorClass}`}
-                  title={`${event.title} (${event.time})`}
+                  data-calendar-reservation
+                  className={`mx-[2px] min-w-0 text-reservation px-[2px] !border-0 flex items-center justify-center overflow-hidden rounded-[3px] font-normal ${colorClass}`}
+                  style={{ fontSize: label.fontSize, height: label.height }}
+                  title={`${getReservationStore(event.calendarId)?.name || ''} ${event.title} (${event.time})`}
                 >
-                  {formatReservationTitle(event.title, event.plan)}
+                  <span className="block max-w-full text-center leading-[11px]">
+                    {label.lines.map((line, index) => <span key={index} data-calendar-label-line className="block whitespace-nowrap">{line}</span>)}
+                  </span>
                 </div>
               )
             })}
@@ -600,8 +663,14 @@ export default function CalendarView({ onViewModeChange, onBackToMonth, trainerT
   }
 
   // Show timeline view if selected
+  if (personalTrainerId && reservationError) {
+    return <div role="alert" className="flex min-h-48 items-center justify-center gap-3 p-4 text-sm text-text-secondary">
+      <span>{reservationError}</span>
+      <Button type="button" variant="ghost" aria-label="担当予定を再取得" title="担当予定を再取得" onClick={() => void fetchReservationsData(true)} className="h-11 w-11 shrink-0 p-0"><Icon name="refresh" size={20} /></Button>
+    </div>
+  }
   if (viewMode === 'timeline' && selectedDate) {
-    if (availabilityLoading && trainers.length === 0) {
+    if ((personalTrainerId && loading) || (availabilityLoading && trainers.length === 0)) {
       return (
         <div className="flex h-[520px] items-center justify-center bg-surface-raised">
           <div className="h-8 w-8 animate-spin rounded-full border-b-2 border-brand-500" />
@@ -618,6 +687,8 @@ export default function CalendarView({ onViewModeChange, onBackToMonth, trainerT
         trainers={trainers}
         onBack={handleBackToMonth}
         trainerToken={trainerToken}
+        calendarStoreId={calendarStoreId || currentStoreId || loadedCalendarId}
+        personalTrainerId={personalTrainerId}
         onDateChange={(newDate) => {
           const nextDate = new Date(`${newDate}T00:00:00`)
           if (
@@ -628,17 +699,14 @@ export default function CalendarView({ onViewModeChange, onBackToMonth, trainerT
           }
           setSelectedDate(newDate)
         }}
-        onEventsUpdate={fetchCalendarData}
+        onEventsUpdate={() => fetchCalendarData(!!personalTrainerId)}
       />
     )
   }
 
   return (
-    // BF-1: Googleカレンダーと同じく画面いっぱいに広げるため、カード(角丸・枠線・影)を外し、
-    // 親ページの左右パディング(dashboardは px-2)を打ち消して端まで届かせる。
-    // 幅は指定しない。ブロック要素の自動幅 + 負のマージンで、親のパディングぶん外へ広げる
-    // (w-full を併用すると左だけはみ出して右が揃わなくなる)。
-    <div className="-mx-2 sm:mx-0">
+    // 店舗カレンダーのみ管理者画面の左右余白を打ち消す。トレーナー画面には余白がない。
+    <div className={personalTrainerId ? 'min-w-0' : '-mx-2 sm:mx-0'} data-personal-schedule={!!personalTrainerId}>
       <div className="bg-surface-raised">
         {/* Month Navigation */}
         <div className="py-1 px-2">
@@ -653,7 +721,7 @@ export default function CalendarView({ onViewModeChange, onBackToMonth, trainerT
             >
               <Icon name="chevronLeft" size={24} />
             </Button>
-            <h3 className="text-xl font-normal text-text-primary text-center">
+            <h3 className="text-sm font-normal text-text-primary text-center">
               {formatMonth(currentDate)}
             </h3>
             <Button
@@ -662,9 +730,9 @@ export default function CalendarView({ onViewModeChange, onBackToMonth, trainerT
               size="sm"
               onClick={handleCalendarSync}
               disabled={syncing}
-              className="absolute right-12 h-10 w-10 p-0 rounded-full text-text-secondary bg-surface-overlay hover:bg-surface-base hover:text-brand-500 border border-border-subtle disabled:opacity-50"
-              aria-label="Googleカレンダーと同期"
-              title="Googleカレンダーと同期"
+              className="absolute right-12 h-10 w-10 p-0 rounded-full text-text-secondary bg-surface-overlay hover:bg-surface-base hover:text-brand-500 disabled:opacity-50"
+              aria-label={personalTrainerId ? '担当予定を更新' : 'Googleカレンダーと同期'}
+              title={personalTrainerId ? '担当予定を更新' : 'Googleカレンダーと同期'}
             >
               <Icon name="refresh" size={22} className={syncing ? 'animate-spin' : ''} />
             </Button>
@@ -706,7 +774,7 @@ export default function CalendarView({ onViewModeChange, onBackToMonth, trainerT
                 style={{
                   // minHeightは実測前の初回描画用。これが無いと行が中身の高さまで潰れ、
                   // 計測後に一瞬で伸びるちらつきになる。
-                  minHeight: gridRowCount * MIN_ROW_HEIGHT,
+                  minHeight: gridRowCount * rowHeightForChips(MIN_VISIBLE_CHIPS, maxChipHeight),
                   height: gridHeight ?? undefined,
                   gridTemplateRows: `repeat(${gridRowCount}, minmax(0, 1fr))`,
                 }}
@@ -718,9 +786,15 @@ export default function CalendarView({ onViewModeChange, onBackToMonth, trainerT
         </div>
 
         {/* Legend: 高さを実測してグリッドの取り分から差し引く(BF-1)。下部ナビの裏に隠れない。 */}
-        <div ref={legendRef} className="px-3 py-1.5">
+        <div ref={legendRef} data-calendar-legend className="px-3 py-1.5">
           <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1 text-xs">
-            {RESERVATION_LEGEND_ORDER.map(key => (
+            {RESERVATION_STORES.map(store => (
+              <div key={store.id} className="flex shrink-0 items-center gap-1.5 whitespace-nowrap">
+                <div className={`h-2.5 w-2.5 shrink-0 rounded-lg ${store.dotClass}`}></div>
+                <span className="text-text-secondary">{store.name}</span>
+              </div>
+            ))}
+            {RESERVATION_LEGEND_ORDER.filter(key => key !== 'reservation').map(key => (
               <div key={key} className="flex shrink-0 items-center gap-1.5 whitespace-nowrap">
                 <div className={`h-2.5 w-2.5 shrink-0 rounded-lg ${RESERVATION_LEGEND_CLASSES[key]}`}></div>
                 <span className="text-text-secondary">{RESERVATION_LEGEND_LABELS[key]}</span>

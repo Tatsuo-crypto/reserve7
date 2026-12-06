@@ -21,6 +21,7 @@ export async function GET(request: NextRequest) {
     const end = searchParams.get('end')
     const scope = searchParams.get('scope') || 'all'
     const requestedStoreId = searchParams.get('storeId')
+    const personalView = searchParams.get('view') === 'mine'
     const includeReservations = scope !== 'availability'
     const includeAvailability = scope !== 'reservations'
 
@@ -76,7 +77,7 @@ export async function GET(request: NextRequest) {
 
       // トレーナーは有効な店舗を切り替えて閲覧できる。書き込み権限や
       // トレーナー本人の所属情報は変更せず、カレンダー取得先だけを切り替える。
-      if (user.isTrainer && requestedStoreId) {
+      if (user.isTrainer && requestedStoreId && !personalView) {
         const { data: requestedStore } = await supabaseAdmin
           .from('stores')
           .select('id, calendar_id')
@@ -101,6 +102,8 @@ export async function GET(request: NextRequest) {
       }
     }
 
+    if (personalView && !user.isTrainer) return createErrorResponse('トレーナー本人の認証が必要です', 403)
+
     const calendarId = user.calendarId || user.storeId
     const storeId = user.storeId
 
@@ -122,8 +125,11 @@ export async function GET(request: NextRequest) {
           plan
         )
       `)
-      .eq('calendar_id', calendarId)
       .order('start_time', { ascending: true })
+
+    reservationsQuery = personalView
+      ? reservationsQuery.eq('trainer_id', user.id)
+      : reservationsQuery.eq('calendar_id', calendarId)
 
     if (start) reservationsQuery = reservationsQuery.gte('start_time', start)
     if (end) reservationsQuery = reservationsQuery.lte('start_time', end)
@@ -182,26 +188,29 @@ export async function GET(request: NextRequest) {
       }))
 
       return createSuccessResponse({
+        calendarId: personalView ? null : calendarId,
+        personalTrainerId: personalView ? user.id : null,
         reservations,
         shifts: [],
         templates: [],
         trainers: [],
-        weekStartsOn: calendarId === 'tandjgym2goutenn@gmail.com' ? 0 : 1,
+        weekStartsOn: !personalView && calendarId === 'tandjgym2goutenn@gmail.com' ? 0 : 1,
       })
     }
 
-    const { data: trainers, error: trainerError } = await supabaseAdmin
+    let trainersQuery = supabaseAdmin
       .from('trainers')
       .select('id, full_name, email')
-      .eq('store_id', storeId)
       .eq('status', 'active')
+    if (!user.isAdmin && !user.isTrainer) trainersQuery = trainersQuery.eq('store_id', storeId)
+    const { data: trainers, error: trainerError } = await trainersQuery
 
     if (trainerError) {
       console.error('Calendar trainers fetch error:', trainerError)
       return createErrorResponse('トレーナー情報の取得に失敗しました', 500)
     }
 
-    const trainerIds = (trainers || []).map(t => t.id)
+    const trainerIds = personalView ? [user.id] : (trainers || []).map(t => t.id)
 
     let shiftsQuery = trainerIds.length > 0
       ? supabaseAdmin
@@ -278,6 +287,8 @@ export async function GET(request: NextRequest) {
     }))
 
     return createSuccessResponse({
+      calendarId: personalView ? null : calendarId,
+      personalTrainerId: personalView ? user.id : null,
       reservations,
       shifts: (shiftsResult.data || []).map(s => ({
         id: s.id,
@@ -299,7 +310,7 @@ export async function GET(request: NextRequest) {
         name: t.full_name,
         email: t.email,
       })),
-      weekStartsOn: calendarId === 'tandjgym2goutenn@gmail.com' ? 0 : 1,
+      weekStartsOn: !personalView && calendarId === 'tandjgym2goutenn@gmail.com' ? 0 : 1,
     })
   } catch (error) {
     console.error('Calendar API error:', error)

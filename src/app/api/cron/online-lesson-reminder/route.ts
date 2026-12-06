@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { getReservationStoreName } from '@/lib/reservation-store'
 export const dynamic = 'force-dynamic'
 import { supabaseAdmin } from '@/lib/supabase'
 import { getMailSettings } from '@/lib/email'
@@ -134,7 +135,7 @@ export async function GET(request: NextRequest) {
                         })
                         pushCount = await sendPushNotificationToUser(client.id, {
                             title: getPersonalSessionNotificationLabel(res.title) || 'ご予約前日のお知らせ',
-                            body: `${dateStr} ${timeStr}のセッション予定があります。`,
+                            body: `${getReservationStoreName(res.calendar_id)}：${dateStr} ${timeStr}のセッション予定があります。`,
                             url: `/client/${client.access_token}`,
                             category: 'reservation'
                         })

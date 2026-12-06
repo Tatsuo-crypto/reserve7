@@ -48,6 +48,7 @@ export async function GET() {
 }
 
 export async function PATCH(request: NextRequest) {
+  const readBefore = new Date().toISOString()
   const auth = await requireAdminAuth()
   if (auth instanceof NextResponse) return auth
 
@@ -65,6 +66,7 @@ export async function PATCH(request: NextRequest) {
     .eq('category', 'diet_update')
     .eq('url', `/admin/diet-plan?userId=${memberId}`)
     .is('read_at', null)
+    .lte('created_at', readBefore)
 
   if (error) {
     console.error('admin diet updates PATCH error:', error)

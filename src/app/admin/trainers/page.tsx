@@ -1,5 +1,6 @@
 'use client'
 
+import FilterSelect from '@/components/ui/FilterSelect'
 import { useEffect, useMemo, useState, useRef } from 'react'
 import { useRouter } from 'next/navigation'
 import { useSession } from 'next-auth/react'
@@ -7,6 +8,7 @@ import { useStoreChange } from '@/hooks/useStoreChange'
 import Button from '@/components/ui/Button'
 import Icon from '@/components/ui/icons'
 import AppModal from '@/components/ui/AppModal'
+import { GOOGLE_EVENT_COLORS } from '@/lib/google-calendar-colors'
 
 type Trainer = {
   id: string
@@ -20,6 +22,7 @@ type Trainer = {
   updated_at: string
   access_token?: string
   google_calendar_id?: string | null
+  google_calendar_color_id?: string | null
   payroll_enabled?: boolean
   daily_transportation_cost?: number
   trainer_pay_rates?: {
@@ -57,6 +60,7 @@ export default function TrainersPage() {
 
   const [loading, setLoading] = useState(false)
   const [trainers, setTrainers] = useState<Trainer[]>([])
+  const [calendarColorsAvailable, setCalendarColorsAvailable] = useState(false)
   const [query, setQuery] = useState('')
   const [status, setStatus] = useState<'all' | 'active' | 'inactive'>('all')
   const [storeScope, setStoreScope] = useState<'mine' | 'all'>(adminStoreId ? 'mine' : 'all')
@@ -98,6 +102,7 @@ export default function TrainersPage() {
     phone?: string
     notes?: string
     googleCalendarId?: string
+    googleCalendarColorId: string
     payrollEnabled: boolean
     hourlyWage: string
     hourlyWageEffectiveFrom: string
@@ -110,6 +115,7 @@ export default function TrainersPage() {
     phone: '',
     notes: '',
     googleCalendarId: '',
+    googleCalendarColorId: '',
     payrollEnabled: false,
     hourlyWage: '',
     hourlyWageEffectiveFrom: new Date().toISOString().slice(0, 10),
@@ -148,6 +154,7 @@ export default function TrainersPage() {
       }
       const data = await res.json()
       setTrainers(data.trainers || [])
+      setCalendarColorsAvailable(data.calendarColorsAvailable !== false)
     } catch (e) {
       console.error('Failed to fetch trainers:', e)
       setTrainers([])
@@ -191,6 +198,7 @@ export default function TrainersPage() {
       phone: '',
       notes: '',
       googleCalendarId: '',
+      googleCalendarColorId: '',
       payrollEnabled: false,
       hourlyWage: '',
       hourlyWageEffectiveFrom: new Date().toISOString().slice(0, 10),
@@ -211,6 +219,7 @@ export default function TrainersPage() {
       phone: t.phone || '',
       notes: t.notes || '',
       googleCalendarId: t.google_calendar_id || '',
+      googleCalendarColorId: t.google_calendar_color_id || '',
       payrollEnabled: t.payroll_enabled === true,
       hourlyWage: latestRate?.hourly_wage ? String(latestRate.hourly_wage) : '',
       hourlyWageEffectiveFrom: latestRate?.effective_from || new Date().toISOString().slice(0, 10),
@@ -243,6 +252,7 @@ export default function TrainersPage() {
           phone: form.phone || null,
           notes: form.notes || null,
           googleCalendarId: form.googleCalendarId || null,
+          ...(calendarColorsAvailable ? { googleCalendarColorId: form.googleCalendarColorId || null } : {}),
           payrollEnabled: form.payrollEnabled,
           hourlyWage: form.hourlyWage ? Number(form.hourlyWage) : undefined,
           hourlyWageEffectiveFrom: form.hourlyWageEffectiveFrom || undefined,
@@ -334,12 +344,12 @@ export default function TrainersPage() {
     <div className="min-h-screen bg-surface-base pt-4 pb-12">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
         <div className="grid grid-cols-1 md:grid-cols-4 gap-4 mb-8">
-          <div className="bg-surface-raised rounded-2xl p-6 shadow-sm border border-border-subtle">
+          <div className="bg-surface-raised rounded-2xl p-4 sm:p-5 shadow-sm border border-border-subtle">
             <div className="flex items-center justify-between gap-4">
               <div>
                 <div className="text-xs font-normal text-text-muted uppercase tracking-widest mb-1">現在の在籍トレーナー</div>
                 <div className="flex items-baseline gap-2">
-                  <span className="text-3xl font-bold text-text-primary tracking-tight tabular-nums">{activeTrainers.length}</span>
+                  <span className="text-3xl font-medium text-text-primary tracking-tight tabular-nums">{activeTrainers.length}</span>
                   <span className="text-sm font-normal text-text-muted">名</span>
                 </div>
               </div>
@@ -348,13 +358,13 @@ export default function TrainersPage() {
                 variant="primary"
                 onClick={openCreate}
                 aria-label="新規登録"
-                className="h-12 w-12 shrink-0 rounded-full p-0 shadow-md active:scale-95"
+                className="h-12 w-12 shrink-0 rounded-full p-0 shadow-md "
               >
                 <Icon name="plus" size={28} />
               </Button>
             </div>
           </div>
-          <div className="md:col-span-3 bg-surface-raised rounded-2xl p-6 shadow-sm border border-border-subtle">
+          <div className="md:col-span-3 bg-surface-raised rounded-2xl p-4 sm:p-5 shadow-sm border border-border-subtle">
             <div className="text-xs font-normal text-text-muted uppercase tracking-widest mb-4">店舗別内訳</div>
             <div className="flex flex-wrap gap-2">
               {sortedStoreNames.length > 0 ? sortedStoreNames.map(storeName => (
@@ -371,14 +381,14 @@ export default function TrainersPage() {
 
         <div className="bg-surface-raised rounded-2xl p-4 shadow-sm border border-border-subtle mb-6">
           <div className="flex flex-wrap items-center gap-3">
-            <select
-              className="ui-control-nowrap h-11 rounded-2xl border border-border-subtle bg-surface-base px-4 pr-9 text-xs font-normal text-text-primary outline-none transition-colors focus:border-brand-500"
+            <FilterSelect
+              className="w-28"
               value={storeScope}
               onChange={(e) => setStoreScope(e.target.value as 'mine' | 'all')}
             >
               <option value="mine" disabled={!adminStoreId}>自店舗</option>
               <option value="all">全店舗</option>
-            </select>
+            </FilterSelect>
             <div className="flex items-center gap-3 bg-surface-base p-1.5 rounded-2xl border border-border-subtle w-fit">
               <Button
                 type="button"
@@ -500,6 +510,32 @@ export default function TrainersPage() {
                 />
                 <p className="text-xs text-text-muted mt-1">※設定すると、このトレーナーの予約が自動的にGoogleカレンダーに連携されます。</p>
               </div>
+              {calendarColorsAvailable && <fieldset className="md:col-span-2">
+                <legend className="mb-2 text-xs font-normal text-text-secondary">Googleカレンダーの色（2号店）</legend>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    aria-label={editing ? 'カレンダーの既定色' : '色を自動で割り当てる'}
+                    aria-pressed={!form.googleCalendarColorId}
+                    className={`h-8 rounded-md border px-2 text-xs ${!form.googleCalendarColorId ? 'border-brand-500 text-brand-600' : 'border-border-subtle text-text-muted'}`}
+                    onClick={() => setForm(f => ({ ...f, googleCalendarColorId: '' }))}
+                  >{editing ? '既定' : '自動'}</button>
+                  {GOOGLE_EVENT_COLORS.map(color => (
+                    <button
+                      key={color.id}
+                      type="button"
+                      aria-label={color.name}
+                      title={color.name}
+                      aria-pressed={form.googleCalendarColorId === color.id}
+                      className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-black/10 text-black focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-500"
+                      style={{ backgroundColor: color.background }}
+                      onClick={() => setForm(f => ({ ...f, googleCalendarColorId: color.id }))}
+                    >
+                      {form.googleCalendarColorId === color.id && <Icon name="check" size={16} />}
+                    </button>
+                  ))}
+                </div>
+              </fieldset>}
               <div>
                 <label className="block text-xs text-text-secondary mb-1">担当店舗</label>
                 <select

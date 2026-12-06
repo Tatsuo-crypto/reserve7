@@ -9,16 +9,7 @@
   今後は各コンポーネント側でfont-semibold(見出し・主数値)/font-normal(本文)を明示的に使い分ける。
 */
 
-/*
-  Q-2/PR-Q2: 黒ベース化。zinc系3段のサーフェス+white/10〜20の境界線に切替。
-  純黒(#000)は不採用(有機ELの黒つぶれ・残像・目の疲れ、かつsurface.baseから
-  raised/overlayへ持ち上がる余地を残すため)。
-  Q-6で用意したCSS変数の値だけをここで差し替えており、Card/Button/Badge等の
-  トークン参照コンポーネント側は無修正で黒ベースに切り替わる。
-  border.subtle/strongは「white/10」「white/20」という固定の不透明度指定のため、
-  他トークンと異なりtailwind.config.js側でアルファ値を固定している
-  (<alpha-value>プレースホルダーを使わない。理由はtailwind.config.jsのコメント参照)。
-*/
+/* Shared surfaces and typography apply to all member, trainer, and admin screens. */
 @layer base {
   html {
     min-height: 100%;
@@ -36,6 +27,9 @@
   body {
     min-height: 100dvh;
     overflow-x: hidden;
+    font-size: 13px;
+    line-height: 1.65;
+    letter-spacing: 0;
   }
 
   @supports not (scrollbar-gutter: stable) {
@@ -81,7 +75,7 @@
   [role='button'] :is(p, h1, h2, h3, h4, h5, h6, li, td) {
     white-space: normal;
     word-break: normal;
-    overflow-wrap: anywhere;
+    overflow-wrap: normal;
   }
 
   /*
@@ -95,7 +89,7 @@
     一括で効かせる。個別に変えたい箇所はTailwindのユーティリティ(utilities層)が
     base層より優先されるため、従来どおりclassNameで上書きできる。
   */
-  input:not([type='checkbox']):not([type='radio']):not([type='range']):not([type='file']):not([type='color']):not([type='submit']):not([type='button']),
+  :where(input:not([type='checkbox']):not([type='radio']):not([type='range']):not([type='file']):not([type='color']):not([type='submit']):not([type='button'])),
   select,
   textarea {
     min-width: 0;
@@ -103,11 +97,22 @@
     box-sizing: border-box;
     background-color: rgb(var(--color-surface-raised));
     color: rgb(var(--color-text-primary));
+    border-radius: 0.5rem;
+    line-height: 1.5;
+  }
+
+  :where(input:not([type='checkbox']):not([type='radio']):not([type='range']):not([type='file']):not([type='color']):not([type='submit']):not([type='button'])):focus-visible,
+  select:focus-visible,
+  textarea:focus-visible {
+    outline: 2px solid rgb(var(--color-accent) / 0.3);
+    outline-offset: 2px;
   }
 
   input::placeholder,
   textarea::placeholder {
     color: rgb(var(--color-text-muted) / 0.7);
+    font-size: 12px;
+    font-weight: 400;
   }
 
   /* iOS Safariはdate/time入力に独自の内側余白と最小幅を持たせるため、明示的に解除する */
@@ -134,30 +139,128 @@
     text-align: left;
   }
 
-  /*
-    AZ-1: 白基調へ戻す。Q-6で用意したCSS変数の値だけを差し替えており、
-    サーフェス・文字・境界のトークンを参照している全画面がここだけで切り替わる
-    (黒に切り替えたPR-Q2と同じ仕組みを逆向きに使う)。
-    オレンジの差し色(brandスケール)と状態色(state)の定義自体は変更していない。
-
-    注意: CSSコメント内に「アスタリスク+スラッシュ」の並びを書くとそこでコメントが
-    終わってしまいビルドが壊れる。クラス名をワイルドカードで書くときは注意する。
-  */
+  /* Store 1 is green by default; store 2 overrides theme tokens below. */
   :root {
-    --color-surface-base: 249 250 251;    /* gray-50相当。画面地 */
-    --color-surface-raised: 255 255 255;  /* white。カード */
-    --color-surface-overlay: 243 244 246; /* gray-100相当。モーダル・トグルの下地 */
+    --color-brand-50: 240 247 242;
+    --color-brand-100: 220 238 226;
+    --color-brand-200: 191 223 203;
+    --color-brand-300: 150 205 176;
+    --color-brand-400: 97 179 140;
+    --color-brand-500: 41 132 97;
+    --color-brand-600: 36 111 82;
+    --color-brand-700: 32 92 70;
+    --color-brand-800: 30 73 58;
+    --color-brand-900: 26 60 48;
+    --color-surface-base: 255 255 255;
+    --color-surface-raised: 247 249 247;
+    --color-surface-overlay: 237 242 238;
+    --color-accent: var(--color-brand-500);
+    --color-dock-base: 240 245 241;
+    --color-dock-border: 123 146 131;
+    --color-dock-shadow: 44 70 52;
+    --color-dock-hover: 222 234 225;
+    --color-dock-active: 220 238 226;
+    --color-dock-text: 35 123 89;
     /* BB-2/BG-1: 「文字やアイコンが強い」との指摘を受け、全体を少しやわらげた。
        ほぼ黒を避け、本文・副次・注釈をそれぞれ一段控えめな値にする。 */
-    --color-text-primary: 52 52 58;       /* zinc-700寄り。強すぎる黒を少し抑える */
-    --color-text-secondary: 94 94 104;    /* zinc-500〜600の中間。副次情報を少し軽くする */
-    --color-text-muted: 118 118 128;      /* zinc-500寄り。注釈・補助ラベルを控えめにする。 */
+    --color-text-primary: 47 55 50;
+    --color-text-secondary: 92 103 96;
+    --color-text-muted: 112 123 115;
     --color-border-subtle: 0 0 0;         /* black、tailwind.config側で/10固定 */
     --color-border-strong: 0 0 0;         /* black、tailwind.config側で/20固定 */
+  }
+
+  :root[data-store-theme='orange'] {
+    --color-brand-50: 255 247 237;
+    --color-brand-100: 255 237 213;
+    --color-brand-200: 254 215 170;
+    --color-brand-300: 253 186 116;
+    --color-brand-400: 251 146 60;
+    --color-brand-500: 202 76 9;
+    --color-brand-600: 194 65 12;
+    --color-brand-700: 154 52 18;
+    --color-brand-800: 124 45 18;
+    --color-brand-900: 67 20 7;
+    --color-surface-raised: 250 249 248;
+    --color-surface-overlay: 245 242 239;
+    --color-text-primary: 55 55 55;
+    --color-text-secondary: 100 100 100;
+    --color-text-muted: 120 120 120;
+    --color-dock-base: 255 247 237;
+    --color-dock-border: 203 149 111;
+    --color-dock-shadow: 112 63 31;
+    --color-dock-hover: 255 230 204;
+    --color-dock-active: 255 237 213;
+    --color-dock-text: 194 65 12;
   }
 }
 
 @layer components {
+  .ui-bottom-dock {
+    position: fixed;
+    bottom: max(12px, env(safe-area-inset-bottom));
+    left: 50%;
+    z-index: 40;
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    width: calc(100% - 24px);
+    max-width: 500px;
+    height: 72px;
+    padding: 4px;
+    transform: translateX(-50%);
+    border: 1px solid rgb(var(--color-dock-border) / 0.25);
+    border-radius: 999px;
+    background: rgb(var(--color-dock-base) / 0.92);
+    backdrop-filter: blur(18px);
+    -webkit-backdrop-filter: blur(18px);
+    box-shadow: 0 3px 16px rgb(var(--color-dock-shadow) / 0.1);
+  }
+  .ui-bottom-dock-single {
+    max-width: 144px;
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .ui-dock-item {
+    position: relative;
+    display: flex;
+    min-width: 0;
+    min-height: 44px;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 3px;
+    border-radius: 999px;
+    color: rgb(var(--color-text-muted));
+    transition: background-color 150ms, color 150ms;
+  }
+  .ui-dock-item:hover { background: rgb(var(--color-dock-hover) / 0.6); }
+  .ui-dock-item-active { background: rgb(var(--color-dock-active)); color: rgb(var(--color-dock-text)); }
+  .ui-dock-item:focus-visible { outline: 2px solid rgb(var(--color-accent)); outline-offset: -2px; }
+  .ui-dock-icon { position: relative; display: grid; width: 28px; height: 28px; place-items: center; }
+  .ui-dock-badge {
+    position: absolute;
+    top: -5px;
+    right: -10px;
+    display: grid;
+    min-width: 17px;
+    height: 17px;
+    padding: 0 4px;
+    place-items: center;
+    border-radius: 999px;
+    background: #c74848;
+    color: #fff;
+    font-size: 10px;
+    line-height: 1;
+    box-shadow: 0 0 0 2px rgb(var(--color-dock-base));
+  }
+
+  .ui-nav-label {
+    font-size: 10px;
+    line-height: 14px;
+    font-weight: 400;
+    letter-spacing: 0;
+    white-space: nowrap;
+  }
+
   /*
     O-4: 「数値ファースト」タイポグラフィトークン。
     実績値(主数値)は現状のfont-semibold見出しよりさらに一段強調し、目標値・単位は
@@ -166,20 +269,21 @@
     Q-6/第7ゲート: ベース色直書きをやめ、セマンティックトークン参照にする。
   */
   .stat-value {
-    @apply text-3xl font-bold tabular-nums text-text-primary;
+    @apply text-3xl font-medium tabular-nums text-text-primary;
   }
   .stat-unit {
     @apply text-xs font-normal text-text-muted;
   }
 
-  /*
-    AB-4: 文字サイズ4段化の「グリッドセル例外」トークン。
-    カレンダー月表示セル・グラフ軸ラベルなど、物理的に幅が制約される箇所だけの
-    唯一の許可値(10px)。生のtext-[10px]/[8px]/[11px]直書きはここに集約し、
-    N-6ゲート「4トークン＋text-cell以外のtext-*使用0件」で守る。
-  */
+  /* Compact text for calendar dates and graph axes. Reservation labels have a separate size. */
   .text-cell {
     @apply text-[10px] leading-none;
+  }
+
+  /* Calendar labels shrink only when their text needs it. */
+  .text-reservation {
+    font-size: 9.5px;
+    line-height: 1;
   }
 }
 
@@ -227,6 +331,42 @@
   outline: none !important;
 }
 
+/* Keep chart furniture quieter than the data, across all reporting screens. */
+.recharts-cartesian-grid line {
+  stroke: rgb(var(--color-border-subtle) / 0.09);
+}
+.recharts-cartesian-axis-line,
+.recharts-cartesian-axis-tick-line {
+  stroke: rgb(var(--color-border-subtle) / 0.12);
+}
+.recharts-cartesian-axis-tick-value {
+  font-size: 11px;
+  font-weight: 400;
+}
+.recharts-legend-wrapper {
+  font-size: 11px;
+  font-weight: 400;
+}
+.recharts-default-tooltip {
+  border-radius: 12px !important;
+  border: 1px solid rgb(var(--color-border-subtle) / 0.1) !important;
+  background: rgb(var(--color-surface-raised)) !important;
+  color: rgb(var(--color-text-primary)) !important;
+  box-shadow: 0 8px 24px rgb(24 24 27 / 0.08) !important;
+  font-size: 12px !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-fadeIn,
+  .animate-scaleIn,
+  .animate-fadeInSlow,
+  .animate-scaleInSlow,
+  .animate-slideInRight,
+  .animate-slideInLeft {
+    animation: none;
+  }
+}
+
 /* 
   Prevent iOS Safari from briefly flashing gray/white on elements 
   when user touches them to scroll or tap.
@@ -235,10 +375,22 @@
   -webkit-tap-highlight-color: transparent;
 }
 
+/* Keep resting form text quiet; use 16px while editing to avoid iOS auto-zoom. */
+input:not([type='checkbox']):not([type='radio']):not([type='range']):not([type='file']):not([type='color']):not([type='submit']):not([type='button']),
+textarea,
+select {
+  font-size: 13px !important;
+  font-weight: 400;
+}
+
+select.ui-filter-select {
+  font-size: 12px !important;
+}
+
 @media (max-width: 767px) {
-  input,
-  textarea,
-  select {
+  input:not([type='checkbox']):not([type='radio']):not([type='range']):not([type='file']):not([type='color']):not([type='submit']):not([type='button']):focus,
+  textarea:focus,
+  select:focus {
     font-size: 16px !important;
   }
 }

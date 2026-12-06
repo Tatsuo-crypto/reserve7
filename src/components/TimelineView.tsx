@@ -1,9 +1,11 @@
 'use client'
 
-import { useMemo, useState, useRef } from 'react'
+import { useMemo, useState, useRef, useEffect } from 'react'
 import { useRouter } from 'next/navigation'
 import Icon from '@/components/ui/icons'
 import Button from '@/components/ui/Button'
+import ReservationStoreBadge from './ReservationStoreBadge'
+import { getReservationStore, RESERVATION_STORES } from '@/lib/reservation-store'
 import { reservationChipClass, RESERVATION_LEGEND_ORDER, RESERVATION_LEGEND_CLASSES, RESERVATION_LEGEND_LABELS } from '@/lib/reservation-colors'
 
 interface CalendarEvent {
@@ -16,6 +18,7 @@ interface CalendarEvent {
   plan?: string
   notes?: string
   trainerId?: string
+  calendarId?: string
 }
 
 interface Shift {
@@ -71,14 +74,35 @@ interface TimelineViewProps {
   onEventsUpdate: () => void
   onDateChange?: (date: string) => void
   trainerToken?: string | null
+  calendarStoreId?: string | null
+  personalTrainerId?: string | null
 }
 
-export default function TimelineView({ selectedDate, events, shifts = [], templates = [], trainers = [], onBack, onEventsUpdate, onDateChange, trainerToken }: TimelineViewProps) {
+export default function TimelineView({ selectedDate, events, shifts = [], templates = [], trainers: trainerOptions = [], onBack, onEventsUpdate, onDateChange, trainerToken, calendarStoreId, personalTrainerId }: TimelineViewProps) {
+  const trainers = useMemo(() => personalTrainerId ? trainerOptions.filter(trainer => trainer.id === personalTrainerId) : trainerOptions, [trainerOptions, personalTrainerId])
+  const containerRef = useRef<HTMLDivElement>(null)
+  const [availableHeight, setAvailableHeight] = useState<number | null>(null)
+  useEffect(() => {
+    const measure = () => {
+      if (!containerRef.current) return
+      const top = containerRef.current.getBoundingClientRect().top
+      const nav = document.querySelector('[data-bottom-nav]')
+      const bottom = nav ? nav.getBoundingClientRect().top : window.innerHeight
+      setAvailableHeight(Math.max(0, bottom - top - 8))
+    }
+    measure()
+    window.addEventListener('resize', measure)
+    window.addEventListener('orientationchange', measure)
+    return () => {
+      window.removeEventListener('resize', measure)
+      window.removeEventListener('orientationchange', measure)
+    }
+  }, [])
   const [selectedTimeSlot, setSelectedTimeSlot] = useState('')
   const [selectedTrainerId, setSelectedTrainerId] = useState<string | null>(null)
   const router = useRouter()
   const [showEditModal, setShowEditModal] = useState(false)
-  const [editingReservation, setEditingReservation] = useState<{ id: string; type?: 'reservation' | 'blocked' | 'guest' | 'training' } | null>(null)
+  const [editingReservation, setEditingReservation] = useState<{ id: string; type?: 'reservation' | 'blocked' | 'guest' | 'training'; calendarId?: string } | null>(null)
   const [editFormData, setEditFormData] = useState({
     title: '',
     startTime: '',
@@ -303,6 +327,7 @@ export default function TimelineView({ selectedDate, events, shifts = [], templa
 
   // Handle timeline click to create reservation - 8時スタート対応
   const handleTimelineClick = (e: React.MouseEvent<HTMLDivElement>, trainerId?: string) => {
+    if (personalTrainerId) return
     // If clicking on a specific event, don't trigger creation
     if ((e.target as HTMLElement).closest('.event-item')) return
     if (isNavigating) return
@@ -331,6 +356,7 @@ export default function TimelineView({ selectedDate, events, shifts = [], templa
       let url = `/admin/reservations/new?startTime=${encodeURIComponent(startDateTime)}`
       if (trainerToken) url += `&trainerToken=${trainerToken}`
       if (trainerId) url += `&trainerId=${trainerId}`
+      if (calendarStoreId) url += `&storeId=${encodeURIComponent(calendarStoreId)}`
 
       setIsNavigating(true)
       // AH-3: window.location.href(フルページ遷移)からNext.jsのクライアントサイド遷移に変更。
@@ -383,7 +409,7 @@ export default function TimelineView({ selectedDate, events, shifts = [], templa
     const [startStr, endStr] = ev.time.split(' - ')
     const startIso = `${selectedDate}T${startStr}`
     const endIso = `${selectedDate}T${endStr}`
-    setEditingReservation({ id: ev.id, type: ev.type })
+    setEditingReservation({ id: ev.id, type: ev.type, calendarId: ev.calendarId })
     setEditFormData({
       title: ev.title || '',
       startTime: startIso,
@@ -516,7 +542,7 @@ export default function TimelineView({ selectedDate, events, shifts = [], templa
   }
 
   return (
-    <div className="flex h-[calc(100vh-100px)] flex-col overflow-hidden rounded-lg border border-border-strong bg-surface-raised shadow-sm sm:h-[calc(100vh-140px)]">
+    <div ref={containerRef} data-reservation-timeline style={availableHeight === null ? undefined : { height: availableHeight }} className="flex h-[calc(100dvh-240px)] flex-col overflow-hidden rounded-lg border border-border-strong bg-surface-raised shadow-sm">
       {/* 固定ヘッダー: 日付ナビ+トレーナー名は親のスクロールに含めず、常に表示する。
           中身(時間帯グリッド)だけを下のTimeline Bodyで独立スクロールさせる */}
       <div className="shrink-0 rounded-t-lg bg-surface-raised">
@@ -534,7 +560,7 @@ export default function TimelineView({ selectedDate, events, shifts = [], templa
               >
                 <Icon name="chevronLeft" size={20} />
               </Button>
-              <h2 className="text-xl font-semibold text-text-primary whitespace-nowrap">
+              <h2 className="text-base font-semibold text-text-primary whitespace-nowrap">
                 {formatSelectedDate(selectedDate)}
               </h2>
               <Button
@@ -586,7 +612,7 @@ export default function TimelineView({ selectedDate, events, shifts = [], templa
             {/* BE-3: 地を「予約できない時間」= 薄い黒にして、シフト帯(予約可能)を白で抜く。
                 従来は逆(白地に薄いオレンジの帯)だったが、予約チップのオレンジと帯のオレンジが
                 同系統で混ざって見えたため、帯からは色を抜いて明度だけで表す。 */}
-            <div className="flex flex-1 relative bg-black/[0.16]">
+            <div className={`flex flex-1 relative ${personalTrainerId ? 'bg-surface-raised' : 'bg-black/[0.16]'}`}>
               {trainers.map((trainer, trainerIndex) => (
                 <div
                   key={trainer.id}
@@ -618,7 +644,7 @@ export default function TimelineView({ selectedDate, events, shifts = [], templa
                 >
                   {/* Availability Blocks (Shifts & Templates): シフトが入っている＝予約可能な時間帯を白で抜く。
                       時間の罫線はこのブロック内では描画せず、下のHour Grid Lines(全体に1系統のみ)に一本化する */}
-                  {(availabilityByTrainer.get(trainer.id) || []).map((item, idx) => {
+                  {(!personalTrainerId ? availabilityByTrainer.get(trainer.id) || [] : []).map((item, idx) => {
                     const startMinutes = item.start.getHours() * 60 + item.start.getMinutes()
                     const endMinutes = item.end.getHours() * 60 + item.end.getMinutes()
                     const top = ((startMinutes - (TIMELINE_START_HOUR * 60)) / 60) * HOUR_HEIGHT
@@ -661,6 +687,7 @@ export default function TimelineView({ selectedDate, events, shifts = [], templa
                             borderLeftWidth: '4px'
                           }}
                           onClick={(e) => openEditFromEvent(e, event)}
+                          title={`${getReservationStore(event.calendarId)?.name || ''} ${event.title} ${event.time}`}
                         >
                           <div className="truncate font-normal leading-tight">{formatReservationTitle(event.title, event.plan)}</div>
                         </div>
@@ -707,23 +734,29 @@ export default function TimelineView({ selectedDate, events, shifts = [], templa
       </div>
 
       {/* Legend */}
-      <div className="shrink-0 px-4 py-2.5 border-t border-border-strong bg-surface-base">
+      <div data-calendar-legend className="shrink-0 px-4 py-2.5 border-t border-border-strong bg-surface-base">
         <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1.5 text-xs">
-          {RESERVATION_LEGEND_ORDER.map(key => (
+          {RESERVATION_STORES.map(store => (
+            <div key={store.id} className="flex shrink-0 items-center gap-1.5 whitespace-nowrap">
+              <div className={`h-2.5 w-2.5 shrink-0 rounded-lg ${store.dotClass}`}></div>
+              <span className="text-text-secondary">{store.name}</span>
+            </div>
+          ))}
+          {RESERVATION_LEGEND_ORDER.filter(key => key !== 'reservation').map(key => (
             <div key={key} className="flex shrink-0 items-center gap-1.5 whitespace-nowrap">
               <div className={`h-2.5 w-2.5 shrink-0 rounded-lg ${RESERVATION_LEGEND_CLASSES[key]}`}></div>
               <span className="text-text-secondary">{RESERVATION_LEGEND_LABELS[key]}</span>
             </div>
           ))}
           {/* シフト帯は予定チップではなく背景の帯なので、種別の凡例とは別に残す */}
-          <div className="flex shrink-0 items-center gap-1.5 whitespace-nowrap">
+          {!personalTrainerId && <div className="flex shrink-0 items-center gap-1.5 whitespace-nowrap">
             <div className="h-2.5 w-2.5 shrink-0 rounded-lg border border-black/10 bg-surface-raised"></div>
             <span className="text-text-secondary">予約可能時間(シフト)</span>
-          </div>
-          <div className="flex shrink-0 items-center gap-1.5 whitespace-nowrap">
+          </div>}
+          {!personalTrainerId && <div className="flex shrink-0 items-center gap-1.5 whitespace-nowrap">
             <div className="h-2.5 w-2.5 shrink-0 rounded-lg border border-black/10 bg-black/[0.16]"></div>
             <span className="text-text-secondary">予約できない時間</span>
-          </div>
+          </div>}
         </div>
       </div>
 
@@ -750,8 +783,9 @@ export default function TimelineView({ selectedDate, events, shifts = [], templa
           >
             <div className="mb-5 rounded-2xl bg-surface-base p-4">
               <div className="text-xs font-normal text-text-muted">予約</div>
-              <h3 className="mt-1 text-xl font-semibold text-text-primary">{formatReservationTitle(choiceEvent.title, choiceEvent.plan)}</h3>
+              <h3 className="mt-1 text-sm font-semibold text-text-primary">{formatReservationTitle(choiceEvent.title, choiceEvent.plan)}</h3>
               <div className="mt-2 text-sm font-normal text-text-secondary">{formatSelectedDate(choiceEvent.date)}</div>
+              <div className="mt-2"><ReservationStoreBadge calendarId={choiceEvent.calendarId} /></div>
               <div className="mt-1 text-lg font-normal text-text-primary">{choiceEvent.time}</div>
             </div>
             <div className="space-y-3">
@@ -805,7 +839,10 @@ export default function TimelineView({ selectedDate, events, shifts = [], templa
         <div className="fixed inset-0 bg-gray-900 bg-opacity-60 z-[200] flex items-center justify-center p-4 backdrop-blur-sm">
           <div className="relative w-full max-w-md bg-surface-raised shadow-xl rounded-2xl max-h-[90vh] flex flex-col border border-border-subtle">
             <div className="p-6 overflow-y-auto">
-              <h3 className="text-xl font-semibold text-text-primary mb-4">予約の変更</h3>
+              <div className="mb-4 flex items-center justify-between gap-2">
+                <h3 className="text-sm font-semibold text-text-primary">予約の変更</h3>
+                <ReservationStoreBadge calendarId={editingReservation.calendarId || calendarStoreId} />
+              </div>
               <form onSubmit={handleEditSubmit} className="space-y-4">
                 <div>
                   <label className="block text-sm font-normal text-text-secondary mb-1">タイトル</label>
@@ -825,7 +862,7 @@ export default function TimelineView({ selectedDate, events, shifts = [], templa
                     className="w-full px-3 py-2 border border-border-strong rounded-lg focus:outline-none focus:ring-2 focus:ring-brand-500"
                   >
                     <option value="">指定なし（フリー）</option>
-                    {trainers.map(tr => (
+                    {trainerOptions.map(tr => (
                       <option key={tr.id} value={tr.id}>{tr.name}</option>
                     ))}
                   </select>
@@ -905,7 +942,7 @@ export default function TimelineView({ selectedDate, events, shifts = [], templa
               <div className="mx-auto flex items-center justify-center h-14 w-14 rounded-full bg-red-500/15 mb-4">
                 <Icon name="trash" size={28} className="text-red-700" />
               </div>
-              <h3 className="text-xl font-semibold text-text-primary mb-2">{editingReservation?.type === 'training' ? '研修を削除しますか？' : '予約をキャンセルしますか？'}</h3>
+              <h3 className="text-sm font-semibold text-text-primary mb-2">{editingReservation?.type === 'training' ? '研修を削除しますか？' : '予約をキャンセルしますか？'}</h3>
               <p className="text-sm text-text-secondary mb-6">{editingReservation?.type === 'training' ? 'この操作は取り消せません。' : '履歴に残ります。管理者は「キャンセル済み」から復元できます。'}</p>
               <div className="flex justify-center space-x-3 w-full">
                 <Button

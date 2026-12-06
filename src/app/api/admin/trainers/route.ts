@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 export const dynamic = 'force-dynamic'
 import { supabaseAdmin } from '@/lib/supabase'
 import { requireAdminAuth, handleApiError } from '@/lib/api-utils'
+import { isGoogleEventColorId } from '@/lib/google-calendar-colors'
 
 // GET /api/admin/trainers?storeId=...&status=active|inactive&query=...
 export async function GET(request: NextRequest) {
@@ -33,12 +34,21 @@ export async function GET(request: NextRequest) {
     }
 
     const storeId = searchParams.get('storeId')
+    if (searchParams.get('booking') === 'true') {
+      const { data, error } = await supabaseAdmin
+        .from('trainers')
+        .select('id, full_name, store_id, status')
+        .eq('status', 'active')
+        .order('full_name', { ascending: true })
+      if (error) throw error
+      return NextResponse.json({ trainers: data || [] })
+    }
     const status = searchParams.get('status') // active | inactive | all
     const query = searchParams.get('query') // name or email partial
 
     let q = supabaseAdmin
       .from('trainers')
-      .select('id, full_name, email, store_id, status, phone, notes, created_at, updated_at, access_token, google_calendar_id, payroll_enabled, daily_transportation_cost, trainer_pay_rates(id, hourly_wage, effective_from, effective_to)')
+      .select('id, full_name, email, store_id, status, phone, notes, created_at, updated_at, access_token, google_calendar_id, google_calendar_color_id, payroll_enabled, daily_transportation_cost, trainer_pay_rates(id, hourly_wage, effective_from, effective_to)')
       .order('full_name', { ascending: true })
 
     if (storeId) {
@@ -67,9 +77,14 @@ export async function GET(request: NextRequest) {
     }
 
     const { data, error } = await q
+    if (error?.code === '42703' && error.message.includes('google_calendar_color_id')) {
+      const fallback = await q.select('id, full_name, email, store_id, status, phone, notes, created_at, updated_at, access_token, google_calendar_id, payroll_enabled, daily_transportation_cost, trainer_pay_rates(id, hourly_wage, effective_from, effective_to)')
+      if (fallback.error) throw fallback.error
+      return NextResponse.json({ trainers: fallback.data ?? [], calendarColorsAvailable: false })
+    }
     if (error) throw error
 
-    return NextResponse.json({ trainers: data ?? [] })
+    return NextResponse.json({ trainers: data ?? [], calendarColorsAvailable: true })
   } catch (error) {
     return handleApiError(error, 'Admin trainers GET')
   }
@@ -89,6 +104,10 @@ export async function POST(request: NextRequest) {
     const phone = body?.phone
     const notes = body?.notes
     const googleCalendarId = body?.googleCalendarId
+    const googleCalendarColorId = body?.googleCalendarColorId
+    if (googleCalendarColorId != null && !isGoogleEventColorId(googleCalendarColorId)) {
+      return NextResponse.json({ error: 'Googleカレンダーの色を選択してください' }, { status: 400 })
+    }
     const payrollEnabled = body?.payrollEnabled === true
     const dailyTransportationCost = Number.isFinite(Number(body?.dailyTransportationCost)) ? Math.max(0, Math.floor(Number(body?.dailyTransportationCost))) : 0
     const hourlyWage = Number.isFinite(Number(body?.hourlyWage)) ? Math.max(0, Math.floor(Number(body?.hourlyWage))) : null
@@ -118,6 +137,7 @@ export async function POST(request: NextRequest) {
         phone, 
         notes,
         google_calendar_id: googleCalendarId || null,
+        ...(isGoogleEventColorId(googleCalendarColorId) ? { google_calendar_color_id: googleCalendarColorId } : {}),
         payroll_enabled: payrollEnabled,
         daily_transportation_cost: dailyTransportationCost
       })

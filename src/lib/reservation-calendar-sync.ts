@@ -28,6 +28,7 @@ type CalendarUpdatePayload = {
   calendarId: string
   memberCalendarEmail?: string | null
   trainerCalendarEmail?: string | null
+  trainerExternalEventId?: string | null
 }
 
 type CalendarDeletePayload = {
@@ -41,10 +42,16 @@ type CalendarDeletePayload = {
 type CalendarSyncStatus = 'pending' | 'processing' | 'synced' | 'failed' | 'skipped'
 type CalendarJobStatus = CalendarSyncStatus | 'processing'
 
+function retryableReservationSyncFilter() {
+  const staleBefore = new Date(Date.now() - 10 * 60 * 1000).toISOString()
+  return `calendar_sync_status.in.(pending,failed),and(calendar_sync_status.eq.processing,calendar_sync_attempted_at.lt.${staleBefore}),and(calendar_sync_status.eq.processing,calendar_sync_attempted_at.is.null)`
+}
+
 async function updateSyncStatus(
   reservationId: string,
   status: CalendarSyncStatus,
-  updates: Record<string, unknown> = {}
+  updates: Record<string, unknown> = {},
+  claimedAt?: string,
 ) {
   const payload = {
     calendar_sync_status: status,
@@ -52,10 +59,15 @@ async function updateSyncStatus(
     ...updates,
   }
 
-  const { error } = await supabaseAdmin
+  let query = supabaseAdmin
     .from('reservations')
     .update(payload)
     .eq('id', reservationId)
+
+  if (claimedAt) {
+    query = query.eq('calendar_sync_status', 'processing').eq('calendar_sync_attempted_at', claimedAt)
+  }
+  const { error } = await query
 
   if (error) {
     console.error('Failed to update reservation calendar sync status:', error.message)
@@ -64,24 +76,25 @@ async function updateSyncStatus(
 
 // Claim a sync row before contacting Google so a request and a retry worker
 // cannot create the same event at the same time.
-async function claimReservationCalendarSync(reservationId: string): Promise<boolean> {
+async function claimReservationCalendarSync(reservationId: string): Promise<string | null> {
+  const claimedAt = new Date().toISOString()
   const { data, error } = await supabaseAdmin
     .from('reservations')
     .update({
       calendar_sync_status: 'processing',
-      calendar_sync_attempted_at: new Date().toISOString(),
+      calendar_sync_attempted_at: claimedAt,
     })
     .eq('id', reservationId)
-    .in('calendar_sync_status', ['pending', 'failed'])
+    .or(retryableReservationSyncFilter())
     .select('id')
     .maybeSingle()
 
   if (error) {
     console.error('Failed to claim reservation calendar sync:', error.message)
-    return false
+    return null
   }
 
-  return !!data
+  return data ? claimedAt : null
 }
 
 export async function markCalendarCreatePending(reservationId: string) {
@@ -99,7 +112,8 @@ export async function markCalendarUpdatePending(reservationId: string) {
 }
 
 export async function createReservationCalendarEvent(payload: CalendarCreatePayload) {
-  if (!(await claimReservationCalendarSync(payload.reservationId))) return
+  const claimedAt = await claimReservationCalendarSync(payload.reservationId)
+  if (!claimedAt) return
 
   const calendarService = createGoogleCalendarService()
 
@@ -107,7 +121,7 @@ export async function createReservationCalendarEvent(payload: CalendarCreatePayl
     await updateSyncStatus(payload.reservationId, 'skipped', {
       calendar_sync_action: 'create',
       calendar_sync_error: 'Google Calendar service is not configured',
-    })
+    }, claimedAt)
     return
   }
 
@@ -138,20 +152,25 @@ export async function createReservationCalendarEvent(payload: CalendarCreatePayl
         calendar_synced_at: new Date().toISOString(),
       })
       .eq('id', payload.reservationId)
+      .eq('calendar_sync_status', 'processing')
+      .eq('calendar_sync_attempted_at', claimedAt)
 
     if (error) {
-      console.error('Failed to persist calendar event id:', error.message)
+      throw new Error(`Failed to persist calendar event id: ${error.message}`)
     }
   } catch (error) {
+    const sharedEventId = (error as { sharedEventId?: string } | null)?.sharedEventId
     await updateSyncStatus(payload.reservationId, 'failed', {
-      calendar_sync_action: 'create',
+      ...(sharedEventId ? { external_event_id: sharedEventId } : {}),
+      calendar_sync_action: sharedEventId ? 'update' : 'create',
       calendar_sync_error: error instanceof Error ? error.message : String(error),
-    })
+    }, claimedAt)
   }
 }
 
 export async function updateReservationCalendarEvent(payload: CalendarUpdatePayload) {
-  if (!(await claimReservationCalendarSync(payload.reservationId))) return
+  const claimedAt = await claimReservationCalendarSync(payload.reservationId)
+  if (!claimedAt) return
 
   const calendarService = createGoogleCalendarService()
 
@@ -159,12 +178,13 @@ export async function updateReservationCalendarEvent(payload: CalendarUpdatePayl
     await updateSyncStatus(payload.reservationId, 'skipped', {
       calendar_sync_action: 'update',
       calendar_sync_error: 'Google Calendar service is not configured',
-    })
+    }, claimedAt)
     return
   }
 
   try {
-    await calendarService.updateEvent(payload.eventId, {
+    const result = await calendarService.updateEvent(payload.eventId, {
+      reservationId: payload.reservationId,
       title: getReservationCalendarTitle(payload.title),
       startTime: payload.startTime,
       endTime: payload.endTime,
@@ -174,18 +194,20 @@ export async function updateReservationCalendarEvent(payload: CalendarUpdatePayl
       calendarId: payload.calendarId,
       memberCalendarEmail: payload.memberCalendarEmail,
       trainerCalendarEmail: payload.trainerCalendarEmail,
+      trainerExternalEventId: payload.trainerExternalEventId,
     })
 
     await updateSyncStatus(payload.reservationId, 'synced', {
+      ...(payload.trainerCalendarEmail !== undefined ? { trainer_external_event_id: result?.trainerEventId || null } : {}),
       calendar_sync_action: 'update',
       calendar_sync_error: null,
       calendar_synced_at: new Date().toISOString(),
-    })
+    }, claimedAt)
   } catch (error) {
     await updateSyncStatus(payload.reservationId, 'failed', {
       calendar_sync_action: 'update',
       calendar_sync_error: error instanceof Error ? error.message : String(error),
-    })
+    }, claimedAt)
   }
 }
 
@@ -325,6 +347,7 @@ export async function retryPendingCalendarCreates(limit = 20) {
       notes,
       calendar_id,
       external_event_id,
+      trainer_external_event_id,
       calendar_sync_action,
       trainer_id,
       users!client_id (
@@ -333,7 +356,7 @@ export async function retryPendingCalendarCreates(limit = 20) {
         google_calendar_email
       )
     `)
-    .in('calendar_sync_status', ['pending', 'failed'])
+    .or(retryableReservationSyncFilter())
     .in('calendar_sync_action', ['create', 'update'])
     .gte('start_time', new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString())
     .order('start_time', { ascending: true })
@@ -381,6 +404,7 @@ export async function retryPendingCalendarCreates(limit = 20) {
       await updateReservationCalendarEvent({
         ...basePayload,
         eventId: (reservation as any).external_event_id,
+        trainerExternalEventId: (reservation as any).trainer_external_event_id,
       })
     } else if ((reservation as any).calendar_sync_action === 'create' && !(reservation as any).external_event_id) {
       await createReservationCalendarEvent({
