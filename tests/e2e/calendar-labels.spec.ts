@@ -40,7 +40,7 @@ for (const width of [320, 375, 390, 460, 1280]) {
       })
       await page.goto(personal ? '/trainer/label-preview' : '/dashboard?tab=home')
       const chips = page.locator('[data-calendar-reservation]')
-      await expect(chips).toHaveCount(examples.length)
+      await expect(chips).toHaveCount(width === 320 ? examples.length - 1 : examples.length)
       await page.evaluate(async () => { await document.fonts.ready })
       await expect(chips.filter({ hasText: '森下1/4' })).toHaveCSS('font-size', '9.5px')
       if (width === 320) {
@@ -49,6 +49,7 @@ for (const width of [320, 375, 390, 460, 1280]) {
         await expect(chips.first().locator('[data-calendar-label-line]')).toHaveCount(1)
         await page.setViewportSize({ width, height: 900 })
         await expect(chips.first().locator('[data-calendar-label-line]')).toHaveCount(2)
+        await expect(page.locator('[data-calendar-overflow]')).toHaveText('+1')
       }
       const metrics = await chips.evaluateAll(elements => elements.map(element => {
         const bounds = element.getBoundingClientRect()
@@ -74,6 +75,11 @@ for (const width of [320, 375, 390, 460, 1280]) {
         expect(metric.bottom).toBeLessThanOrEqual(metric.dayBottom)
       }
       await expect(page.locator('.text-cell').first()).toHaveCSS('font-size', '10px')
+      await expect.poll(() => page.evaluate(() => {
+        const legend = document.querySelector('[data-calendar-legend]')!.getBoundingClientRect()
+        const nav = document.querySelector('[data-bottom-nav]')!.getBoundingClientRect()
+        return legend.bottom - nav.top
+      })).toBeLessThanOrEqual(-2)
       await page.screenshot({ path: testInfo.outputPath(`calendar-labels-${personal ? 'trainer' : 'admin'}-${width}.png`), fullPage: true })
       expect(writes).toEqual([])
       expect(errors).toEqual([])

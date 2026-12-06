@@ -9,23 +9,14 @@ import { getReservationStore, RESERVATION_STORES } from '@/lib/reservation-store
 import { reservationChipClass, RESERVATION_LEGEND_ORDER, RESERVATION_LEGEND_CLASSES, RESERVATION_LEGEND_LABELS } from '@/lib/reservation-colors'
 import { calendarLabelLayout, CALENDAR_LABEL_FONT_SIZE, CALENDAR_LABEL_MIN_HEIGHT, type CalendarLabelLayout } from '@/lib/calendar-label-layout'
 
-/**
- * BF-2: 1マスに何枚のチップが入るかの計算。
- *
- * BF-1では「(行の高さ − 日付欄) ÷ 15px」というざっくり計算にしていたため、
- * セルの上下パディング4pxを勘定に入れておらず、4枚目が2pxほどはみ出して
- * 下が切れていた。マス目の実寸をそのまま式にする。
- *
- *   セルの中身 = 上下パディング + 日付欄 + (チップ × n) + (隙間 × (n−1))
- *
- * また「4枚目まではどの端末でも必ず入る」ことをオーナー指定の要件とし、
- * MIN_ROW_HEIGHT を4枚ぶんちょうどの高さにする(画面が低い端末でも4枚は死守)。
- */
+// Keep labels readable and reserve space for the legend and bottom navigation.
+// Rows that cannot fit every booking show a count that opens the full day view.
 const CELL_PADDING_Y = 4   // p-[2px] の上下
 const DAY_NUMBER_H = 18    // 日付の数字 h-4(16px) + mb-0.5(2px)
 const CHIP_H = CALENDAR_LABEL_MIN_HEIGHT
 const CHIP_GAP = 2
-const MIN_VISIBLE_CHIPS = 4
+const MIN_VISIBLE_CHIPS = 1
+const OVERFLOW_LABEL_H = 13
 
 const rowHeightForChips = (chips: number, chipHeight = CHIP_H) =>
   CELL_PADDING_Y + DAY_NUMBER_H + chips * chipHeight + (chips - 1) * CHIP_GAP
@@ -193,6 +184,7 @@ export default function CalendarView({ onViewModeChange, onBackToMonth, trainerT
   const legendRef = useRef<HTMLDivElement>(null)
   const [gridHeight, setGridHeight] = useState<number | null>(null)
   const [maxChipsPerDay, setMaxChipsPerDay] = useState(4)
+  const [maxChipsWithOverflow, setMaxChipsWithOverflow] = useState(3)
   const [labelLayouts, setLabelLayouts] = useState<Record<string, CalendarLabelLayout>>({})
   const [maxChipHeight, setMaxChipHeight] = useState(CHIP_H)
 
@@ -493,20 +485,30 @@ export default function CalendarView({ onViewModeChange, onBackToMonth, trainerT
       const nav = document.querySelector('[data-bottom-nav]')
       const navH = nav ? window.innerHeight - nav.getBoundingClientRect().top : 0
       const legendH = legendRef.current?.getBoundingClientRect().height ?? 0
+      const legendGap = legendRef.current
+        ? legendRef.current.getBoundingClientRect().top - grid.getBoundingClientRect().bottom
+        : 0
 
-      const available = window.innerHeight - gridTop - legendH - navH - BREATHING
+      const available = window.innerHeight - gridTop - legendGap - legendH - navH - BREATHING
       const height = Math.max(gridRowCount * rowHeightForChips(MIN_VISIBLE_CHIPS, tallestChip), available)
 
       setGridHeight(height)
       setMaxChipsPerDay(chipCapacity(height / gridRowCount, tallestChip))
+      setMaxChipsWithOverflow(Math.max(0, Math.floor(
+        (height / gridRowCount - CELL_PADDING_Y - DAY_NUMBER_H - OVERFLOW_LABEL_H) / (tallestChip + CHIP_GAP)
+      )))
     }
 
     measure()
     void document.fonts.ready.then(() => { if (!cancelled) measure() })
-    const observer = new ResizeObserver(() => {
-      if (gridRef.current && gridRef.current.getBoundingClientRect().width !== previousWidth) measure()
+    const observer = new ResizeObserver(entries => {
+      if (entries.some(entry => entry.target !== gridRef.current)
+        || (gridRef.current && gridRef.current.getBoundingClientRect().width !== previousWidth)) measure()
     })
     if (gridRef.current) observer.observe(gridRef.current)
+    if (legendRef.current) observer.observe(legendRef.current)
+    const nav = document.querySelector('[data-bottom-nav]')
+    if (nav) observer.observe(nav)
     window.addEventListener('resize', measure)
     window.addEventListener('orientationchange', measure)
     return () => {
@@ -598,10 +600,10 @@ export default function CalendarView({ onViewModeChange, onBackToMonth, trainerT
       const today = new Date()
       const todayStr = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`
       const isToday = dateStr === todayStr
-      // BF-1: 入る枚数は行の高さ次第で変わる。溢れる場合は最後の1枠を「+N」に使う。
+      // Reserve only the short overflow label's height, not another full reservation row.
       const overflowing = dayEvents.length > maxChipsPerDay
-      const visibleEvents = overflowing ? dayEvents.slice(0, maxChipsPerDay - 1) : dayEvents
-      const hiddenEventCount = overflowing ? dayEvents.length - (maxChipsPerDay - 1) : 0
+      const visibleEvents = overflowing ? dayEvents.slice(0, maxChipsWithOverflow) : dayEvents
+      const hiddenEventCount = overflowing ? dayEvents.length - maxChipsWithOverflow : 0
 
       days.push(
         <div
@@ -641,7 +643,7 @@ export default function CalendarView({ onViewModeChange, onBackToMonth, trainerT
               )
             })}
             {hiddenEventCount > 0 && (
-              <div className="h-[13px] min-w-0 text-cell px-[3px] flex items-center rounded-[3px] text-text-secondary font-normal">
+              <div data-calendar-overflow className="h-[13px] min-w-0 text-cell px-[3px] flex items-center rounded-[3px] text-text-secondary font-normal">
                 +{hiddenEventCount}
               </div>
             )}

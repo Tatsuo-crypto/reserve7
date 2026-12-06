@@ -72,6 +72,11 @@ for (const width of [390, 1280]) {
     await expect(page.locator('.bg-brand-500').first()).toHaveCSS('background-color', 'rgb(202, 76, 9)')
     await expect(page.getByTitle(/^1号店 green会員/)).toHaveCSS('background-color', 'rgb(5, 150, 105)')
     await expect(page.getByTitle(/^2号店 orange会員/)).toHaveCSS('background-color', 'rgb(234, 88, 12)')
+    await expect.poll(() => page.evaluate(() => {
+      const legend = document.querySelector('[data-calendar-legend]')!.getBoundingClientRect()
+      const nav = document.querySelector('[data-bottom-nav]')!.getBoundingClientRect()
+      return legend.bottom - nav.top
+    })).toBeLessThanOrEqual(-2)
     await page.screenshot({ path: testInfo.outputPath(`admin-orange-${width}.png`), fullPage: true })
     await page.getByRole('button', { name: '2号店', exact: true }).click()
     await page.getByRole('button', { name: '1号店', exact: true }).click()
