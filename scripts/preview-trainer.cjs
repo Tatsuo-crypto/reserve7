@@ -16,6 +16,7 @@ const server = http.createServer(async (request, response) => {
     }
     try {
       const result = await fixture.handle(request.method, request.url, text ? request.headers['content-type']?.includes('application/x-www-form-urlencoded') ? Object.fromEntries(new URLSearchParams(text)) : JSON.parse(text) : {})
+      if (result.redirect) { response.writeHead(result.status, { Location: result.redirect, 'Cache-Control': 'no-store' }).end(); return }
       response.writeHead(result.status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' })
       response.end(JSON.stringify(result.body))
     } catch { response.writeHead(400, { 'Content-Type': 'application/json' }).end(JSON.stringify({ error: '確認用の操作を処理できませんでした' })) }

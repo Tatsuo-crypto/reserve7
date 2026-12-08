@@ -114,7 +114,7 @@ export default function TrainerShiftPage({ token, trainerName }: { token: string
             const templateId = shift.id.startsWith('template:') ? shift.id.split(':')[1] : undefined
             return <button key={shift.id} type="button" data-trainer-shift className="flex min-h-11 w-full items-center justify-between gap-2 rounded-lg border border-brand-200 bg-brand-50 px-3 py-2 text-left text-xs text-brand-700"
               onClick={() => { setDraftError(''); setDraft({ date, start: clock(shift.start_time), end: clock(shift.end_time), ...(templateId ? { templateId } : { id: shift.id }) }) }}>
-              <span className="tabular-nums">{clock(shift.start_time)}〜{clock(shift.end_time)}</span><span className="flex shrink-0 items-center gap-1 text-[10px]">{templateId ? '固定' : '登録済み'}<Icon name="chevronRight" size={14} /></span>
+              <span className="tabular-nums">{clock(shift.start_time)}〜{clock(shift.end_time)}</span><Icon name="chevronRight" size={14} className="shrink-0" />
             </button>
           })}</div>
           <Button unstyled type="button" aria-label={`${dayLabel(date)}のシフトを追加`} title="シフトを追加" onClick={() => openDraft(date)} className="flex h-11 w-9 items-center justify-center text-text-muted"><Icon name="plus" size={18} /></Button>

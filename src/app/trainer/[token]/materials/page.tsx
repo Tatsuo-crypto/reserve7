@@ -12,8 +12,8 @@ export default function TrainerMaterialsPage() {
     <div className="min-h-screen bg-surface-base pb-28">
       <TrainerHeader title="資料" trainerToken={token} />
 
-      <main className="mx-auto max-w-lg px-3 pb-4 pt-[4.5rem] sm:px-4">
-        <MaterialsList endpoint={`/api/trainer/materials?token=${encodeURIComponent(token)}`} />
+      <main className="mx-auto max-w-2xl px-3 pb-4 pt-[4.5rem] sm:px-4">
+        <MaterialsList endpoint={`/api/trainer/materials?token=${encodeURIComponent(token)}`} variant="trainer" />
       </main>
     </div>
   )

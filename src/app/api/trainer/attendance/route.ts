@@ -121,7 +121,7 @@ export async function POST(request: NextRequest) {
       p_action: action,
     })
     if (result.error) {
-      if (['PGRST202', '42883', '42703'].includes(result.error.code)) return NextResponse.json({ error: '打刻の保存機能を準備中です。保存は完了していません。' }, { status: 503 })
+      if (['PGRST202', '42883', '42703'].includes(result.error.code)) return NextResponse.json({ error: '打刻の保存先に接続できません。保存は完了していません。' }, { status: 503 })
       console.error('Attendance punch failed:', result.error)
       return NextResponse.json({ error: '打刻を保存できませんでした。出勤済みか日付を確認してください。' }, { status: 409 })
     }
