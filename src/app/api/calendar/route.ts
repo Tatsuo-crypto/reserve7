@@ -13,6 +13,18 @@ type CalendarUser = {
   calendarId?: string
 }
 
+function bookingSummary(reservation: any) {
+  return {
+    id: reservation.id,
+    title: reservation.title,
+    startTime: reservation.startTime,
+    endTime: reservation.endTime,
+    calendarId: reservation.calendarId,
+    trainerId: reservation.trainerId,
+    client: { id: reservation.client?.id, fullName: reservation.client?.fullName, plan: reservation.client?.plan || null },
+  }
+}
+
 export async function GET(request: NextRequest) {
   try {
     const { searchParams } = new URL(request.url)
@@ -103,6 +115,7 @@ export async function GET(request: NextRequest) {
     }
 
     if (personalView && !user.isTrainer) return createErrorResponse('トレーナー本人の認証が必要です', 403)
+    const trainerStoreView = user.isTrainer && searchParams.get('view') === 'store'
 
     const calendarId = user.calendarId || user.storeId
     const storeId = user.storeId
@@ -190,7 +203,7 @@ export async function GET(request: NextRequest) {
       return createSuccessResponse({
         calendarId: personalView ? null : calendarId,
         personalTrainerId: personalView ? user.id : null,
-        reservations,
+        reservations: trainerStoreView ? reservations.map(bookingSummary) : reservations,
         shifts: [],
         templates: [],
         trainers: [],
@@ -289,7 +302,7 @@ export async function GET(request: NextRequest) {
     return createSuccessResponse({
       calendarId: personalView ? null : calendarId,
       personalTrainerId: personalView ? user.id : null,
-      reservations,
+      reservations: trainerStoreView ? reservations.map(bookingSummary) : reservations,
       shifts: (shiftsResult.data || []).map(s => ({
         id: s.id,
         trainerId: s.trainer_id,
@@ -305,7 +318,7 @@ export async function GET(request: NextRequest) {
         startTime: t.start_time,
         endTime: t.end_time,
       })),
-      trainers: (trainers || []).map(t => ({
+      trainers: (trainerStoreView ? [] : trainers || []).map(t => ({
         id: t.id,
         name: t.full_name,
         email: t.email,

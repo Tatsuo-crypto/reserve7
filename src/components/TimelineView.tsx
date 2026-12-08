@@ -547,31 +547,29 @@ export default function TimelineView({ selectedDate, events, shifts = [], templa
           中身(時間帯グリッド)だけを下のTimeline Bodyで独立スクロールさせる */}
       <div className="shrink-0 rounded-t-lg bg-surface-raised">
         {/* Header */}
-        <div className="px-4 py-4">
+        <div className="px-3 py-1">
           <div className="flex flex-col items-center space-y-2">
             <div className="flex items-center space-x-3">
               <Button
                 type="button"
-                variant="ghost"
-                size="sm"
+                unstyled
                 onClick={() => changeDate(-1)}
-                className="p-2 text-text-muted hover:text-text-secondary hover:bg-surface-overlay rounded-lg flex-shrink-0"
+                className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-text-secondary hover:bg-surface-base"
                 title="前の日"
               >
-                <Icon name="chevronLeft" size={20} />
+                <Icon name="chevronLeft" size={16} />
               </Button>
-              <h2 className="text-base font-semibold text-text-primary whitespace-nowrap">
+              <h2 className="text-sm font-normal text-text-primary whitespace-nowrap">
                 {formatSelectedDate(selectedDate)}
               </h2>
               <Button
                 type="button"
-                variant="ghost"
-                size="sm"
+                unstyled
                 onClick={() => changeDate(1)}
-                className="p-2 text-text-muted hover:text-text-secondary hover:bg-surface-overlay rounded-lg flex-shrink-0"
+                className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-text-secondary hover:bg-surface-base"
                 title="次の日"
               >
-                <Icon name="chevronRight" size={20} />
+                <Icon name="chevronRight" size={16} />
               </Button>
             </div>
           </div>
@@ -735,16 +733,16 @@ export default function TimelineView({ selectedDate, events, shifts = [], templa
 
       {/* Legend */}
       <div data-calendar-legend className="shrink-0 px-4 py-2.5 border-t border-border-strong bg-surface-base">
-        <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1.5 text-xs">
+        <div className="flex flex-wrap items-center justify-center gap-x-2.5 gap-y-1 text-[9.5px]">
           {RESERVATION_STORES.map(store => (
-            <div key={store.id} className="flex shrink-0 items-center gap-1.5 whitespace-nowrap">
-              <div className={`h-2.5 w-2.5 shrink-0 rounded-lg ${store.dotClass}`}></div>
+            <div key={store.id} className="flex shrink-0 items-center gap-1 whitespace-nowrap">
+              <div className={`h-2 w-2 shrink-0 rounded-full ${store.dotClass}`}></div>
               <span className="text-text-secondary">{store.name}</span>
             </div>
           ))}
           {RESERVATION_LEGEND_ORDER.filter(key => key !== 'reservation').map(key => (
-            <div key={key} className="flex shrink-0 items-center gap-1.5 whitespace-nowrap">
-              <div className={`h-2.5 w-2.5 shrink-0 rounded-lg ${RESERVATION_LEGEND_CLASSES[key]}`}></div>
+            <div key={key} className="flex shrink-0 items-center gap-1 whitespace-nowrap">
+              <div className={`h-2 w-2 shrink-0 rounded-full ${RESERVATION_LEGEND_CLASSES[key]}`}></div>
               <span className="text-text-secondary">{RESERVATION_LEGEND_LABELS[key]}</span>
             </div>
           ))}
@@ -796,7 +794,7 @@ export default function TimelineView({ selectedDate, events, shifts = [], templa
                 onClick={() => {
                   setShowActionChoice(false)
                   // AN-4: カルテ機能本体を実装。予約IDからfind-or-createでセッションを開く。
-                  const backPath = typeof window !== 'undefined' ? window.location.pathname : undefined
+                  const backPath = typeof window !== 'undefined' ? `${window.location.pathname}${window.location.search}` : undefined
                   const backParam = backPath ? `&back=${encodeURIComponent(backPath)}` : ''
                   const kartePath = trainerToken
                     ? `/trainer/${trainerToken}/karte/new?reservationId=${choiceEvent.id}${backParam}`

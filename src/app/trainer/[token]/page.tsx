@@ -1,11 +1,13 @@
 'use client'
 
 import { useEffect, useState, Suspense } from 'react'
-import { useParams, useRouter } from 'next/navigation'
+import { useParams, useSearchParams } from 'next/navigation'
 import CalendarView from '@/components/CalendarView'
-import Button from '@/components/ui/Button'
 import Icon from '@/components/ui/icons'
 import ConsentGate from '@/components/ConsentGate'
+import TrainerHeader from '@/components/trainer/TrainerHeader'
+import TrainerStoreMenu from '@/components/trainer/TrainerStoreMenu'
+import { RESERVATION_STORES } from '@/lib/reservation-store'
 
 interface Trainer {
   id: string
@@ -17,14 +19,15 @@ interface Trainer {
 
 export default function TrainerDashboardPage() {
   const params = useParams()
-  const router = useRouter()
+  const searchParams = useSearchParams()
+  const personalView = searchParams.get('view') === 'mine'
   const token = params?.token as string
 
   const [trainer, setTrainer] = useState<Trainer | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
-  const [viewMode, setViewMode] = useState<'month' | 'timeline'>('month')
   const [calendarKey, setCalendarKey] = useState(0)
+  const [selectedStoreId, setSelectedStoreId] = useState('')
 
   useEffect(() => {
     const fetchTrainer = async () => {
@@ -40,6 +43,7 @@ export default function TrainerDashboardPage() {
         }
         const data = await response.json()
         setTrainer(data.trainer)
+        setSelectedStoreId(current => current || data.trainer.storeId)
 
       } catch (err) {
         console.error('Error fetching trainer:', err)
@@ -79,58 +83,24 @@ export default function TrainerDashboardPage() {
     )
   }
 
-  const handleBackToMonth = () => {
-    setCalendarKey(prev => prev + 1)
-    setViewMode('month')
-  }
-
   return (
     <ConsentGate subjectType="trainer_staff" subjectId={trainer?.id}>
     <div className="min-h-screen bg-surface-base">
-      {/* Top Navigation */}
-      <header className="fixed left-0 right-0 top-0 z-50 h-14 border-b border-border-subtle bg-surface-raised/95 backdrop-blur-md">
-        <div className="relative mx-auto grid h-full max-w-7xl grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-2 px-3 sm:px-4">
-          {/* Left: Spacer */}
-          <div className="min-w-0">
-            {viewMode === 'timeline' && (
-              <Button
-                type="button"
-                variant="ghost"
-                onClick={handleBackToMonth}
-                aria-label="月表示に戻る"
-                title="月表示に戻る"
-                className="w-11 h-11 flex items-center justify-center p-0 text-text-secondary bg-transparent border-0 shadow-none transition-colors"
-              >
-                <Icon name="chevronLeft" size={26} />
-              </Button>
-            )}
-          </div>
+      <TrainerHeader title={personalView ? '担当予定' : '店舗予約'} subtitle={trainer.name} storeId={trainer.storeId}
+        left={!personalView && <TrainerStoreMenu stores={trainer.stores?.length ? trainer.stores : RESERVATION_STORES} value={selectedStoreId}
+          onChange={id => { setSelectedStoreId(id); setCalendarKey(key => key + 1) }} />}
+      />
 
-          <div className="min-w-0 max-w-[48vw] text-center">
-            <h1 className="truncate text-base font-medium text-text-primary">担当予定</h1>
-            <p className="truncate text-[10px] font-normal text-text-muted">{trainer.name}</p>
-          </div>
-
-          {/* Right: Account Pill */}
-          <div className="z-10 flex min-w-0 justify-end">
-            <Button type="button" variant="ghost" aria-label="予約を作成" title="予約を作成"
-              onClick={() => router.push(`/admin/reservations/new?trainerToken=${encodeURIComponent(token)}&trainerId=${trainer.id}&storeId=${trainer.storeId}`)}
-              className="flex h-11 w-11 items-center justify-center rounded-full p-0 text-brand-600">
-              <Icon name="plus" size={24} />
-            </Button>
-          </div>
-        </div>
-      </header>
-
-      <div className="w-full pt-[4.5rem] pb-28">
+      <div className="w-full pt-14 pb-28">
         {/* Calendar Content */}
         <Suspense fallback={<div className="p-8 text-center">読み込み中...</div>}>
           <CalendarView 
-            key={calendarKey}
-            onViewModeChange={setViewMode}
-            onBackToMonth={handleBackToMonth}
+            key={`${personalView ? 'mine' : 'store'}:${selectedStoreId}:${calendarKey}`}
             trainerToken={token}
-            personalTrainerId={trainer.id}
+            personalTrainerId={personalView ? trainer.id : null}
+            calendarStoreId={selectedStoreId || trainer.storeId}
+            storeBookingView={!personalView}
+            bookingTrainerId={trainer.id}
           />
         </Suspense>
       </div>

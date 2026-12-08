@@ -38,9 +38,9 @@ for (const width of [320, 375, 390, 460, 1280]) {
         } }
         await route.fulfill({ json: result })
       })
-      await page.goto(personal ? '/trainer/label-preview' : '/dashboard?tab=home')
+      await page.goto(personal ? '/trainer/label-preview?view=mine' : '/dashboard?tab=home')
       const chips = page.locator('[data-calendar-reservation]')
-      await expect(chips).toHaveCount(width === 320 ? examples.length - 1 : examples.length)
+      await expect(chips).toHaveCount(examples.length)
       await page.evaluate(async () => { await document.fonts.ready })
       await expect(chips.filter({ hasText: '森下1/4' })).toHaveCSS('font-size', '9.5px')
       if (width === 320) {
@@ -49,7 +49,7 @@ for (const width of [320, 375, 390, 460, 1280]) {
         await expect(chips.first().locator('[data-calendar-label-line]')).toHaveCount(1)
         await page.setViewportSize({ width, height: 900 })
         await expect(chips.first().locator('[data-calendar-label-line]')).toHaveCount(2)
-        await expect(page.locator('[data-calendar-overflow]')).toHaveText('+1')
+        await expect(page.locator('[data-calendar-overflow]')).toHaveCount(0)
       }
       const metrics = await chips.evaluateAll(elements => elements.map(element => {
         const bounds = element.getBoundingClientRect()
@@ -63,8 +63,7 @@ for (const width of [320, 375, 390, 460, 1280]) {
         return { label: element.textContent, fontSize: parseFloat(style.fontSize), left: bounds.left, right: bounds.right, bottom: bounds.bottom, dayBottom: element.parentElement!.parentElement!.getBoundingClientRect().bottom, leftPadding: parseFloat(style.paddingLeft), rightPadding: parseFloat(style.paddingRight), center: (bounds.left + bounds.right) / 2, lines }
       }))
       for (const metric of metrics) {
-        expect(metric.fontSize).toBeGreaterThanOrEqual(7.5)
-        expect(metric.fontSize).toBeLessThanOrEqual(9.5)
+        expect(metric.fontSize).toBe(9.5)
         for (const line of metric.lines) {
           expect(line.left, metric.label || '').toBeGreaterThanOrEqual(metric.left + metric.leftPadding - 0.05)
           expect(line.right, metric.label || '').toBeLessThanOrEqual(metric.right - metric.rightPadding + 0.05)
@@ -75,6 +74,7 @@ for (const width of [320, 375, 390, 460, 1280]) {
         expect(metric.bottom).toBeLessThanOrEqual(metric.dayBottom)
       }
       await expect(page.locator('.text-cell').first()).toHaveCSS('font-size', '10px')
+      await page.locator('[data-calendar-legend]').scrollIntoViewIfNeeded()
       await expect.poll(() => page.evaluate(() => {
         const legend = document.querySelector('[data-calendar-legend]')!.getBoundingClientRect()
         const nav = document.querySelector('[data-bottom-nav]')!.getBoundingClientRect()
@@ -87,16 +87,16 @@ for (const width of [320, 375, 390, 460, 1280]) {
   }
 }
 
-test('label fitting retains the readable default and wraps before using tiny text', () => {
+test('every label keeps the same size and wraps long names without shrinking', () => {
   const measure = (text: string) => Array.from(text).length * 5
-  expect(calendarLabelLayout('森下1/4', 50, measure)).toMatchObject({ fontSize: 9.5, lines: ['森下1/4'], height: 16 })
+  expect(calendarLabelLayout('森下1/4', 50, measure)).toMatchObject({ fontSize: 9.5, lines: ['森下1/4'], height: 15 })
   const compact = calendarLabelLayout('長谷川10/10', 36, measure)
-  expect(compact.lines).toEqual(['長谷川10/10'])
-  expect(compact.fontSize).toBeGreaterThanOrEqual(7.5)
-  expect(compact.fontSize).toBeLessThan(9.5)
-  expect(calendarLabelLayout('長谷川10/10', 25, measure)).toMatchObject({ lines: ['長谷川', '10/10'], height: 24 })
+  expect(compact.lines).toEqual(['長谷川', '10/10'])
+  expect(compact.fontSize).toBe(9.5)
+  expect(calendarLabelLayout('長谷川10/10', 26, measure)).toMatchObject({ lines: ['長谷川', '10/10'], height: 24 })
   const longName = calendarLabelLayout('長谷川小笠原10/10', 20, measure)
-  expect(longName.fontSize).toBeGreaterThanOrEqual(7.5)
+  expect(longName.fontSize).toBe(9.5)
   expect(longName.lines.join('')).toBe('長谷川小笠原10/10')
   for (const line of longName.lines) expect(measure(line) * longName.fontSize / 9.5).toBeLessThanOrEqual(20)
+  expect(calendarLabelLayout('ゲスト\n三宅', 25, measure, true).lines).toHaveLength(1)
 })

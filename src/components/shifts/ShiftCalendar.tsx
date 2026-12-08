@@ -16,6 +16,7 @@ interface ShiftCalendarProps {
   onShiftUpdate: (shiftId: string, start: Date, end: Date) => Promise<void>
   onShiftDelete: (shiftId: string) => Promise<void>
   onTemplateDelete?: (templateId: string | null, date: Date, startTime: string, endTime: string) => Promise<void>
+  onTemplateUpdate?: (templateId: string, date: Date, start: Date, end: Date) => Promise<void>
   loading?: boolean
   selectionMode?: boolean
   selectedShiftIds?: string[]
@@ -32,6 +33,7 @@ export default function ShiftCalendar({
   onShiftUpdate,
   onShiftDelete,
   onTemplateDelete,
+  onTemplateUpdate,
   loading,
   selectionMode = false,
   selectedShiftIds = [],
@@ -132,9 +134,9 @@ export default function ShiftCalendar({
           時間
         </div>
         {weekDays.map(day => (
-          <div key={day.toString()} className={`p-2 text-center border-r border-border-strong last:border-r-0 ${isSameDay(day, new Date()) ? 'bg-brand-500/15' : ''}`}>
+          <div key={day.toString()} className={`px-0.5 py-2 text-center border-r border-border-strong last:border-r-0 ${isSameDay(day, new Date()) ? 'bg-brand-500/15' : ''}`}>
             <div className="text-xs font-normal text-text-secondary">{format(day, 'E', { locale: ja })}</div>
-            <div className={`text-sm font-normal ${isSameDay(day, new Date()) ? 'text-brand-600' : 'text-text-primary'}`}>
+            <div className={`text-xs font-normal ${isSameDay(day, new Date()) ? 'text-brand-600' : 'text-text-primary'}`}>
               {format(day, 'M/d')}
             </div>
           </div>
@@ -191,12 +193,12 @@ export default function ShiftCalendar({
                   return (
                     <div
                       key={`tmpl-${idx}`}
-                      className="absolute inset-x-1 z-[5] flex cursor-pointer items-center justify-center overflow-hidden rounded-lg border border-indigo-500/30 bg-indigo-500/15 hover:bg-indigo-500/25"
+                      className="absolute inset-x-1 z-[5] flex cursor-pointer items-center justify-center overflow-hidden rounded-lg border border-brand-200 bg-brand-50 hover:bg-brand-100"
                       style={getShiftStyle(start, end)}
                       onClick={(e) => handleTemplateClick(e, tmpl, start, end)}
                     >
                       <div className="w-full text-center px-0.5">
-                        <div className="text-xs text-indigo-700 leading-tight break-words font-normal">
+                        <div className="text-xs text-brand-700 leading-tight break-words font-normal">
                           {surname}
                         </div>
                         {/* 
@@ -220,13 +222,13 @@ export default function ShiftCalendar({
                       className={`absolute inset-x-1 rounded-lg border cursor-pointer z-10 shadow-sm transition-colors overflow-hidden flex items-center justify-center
                         ${isSelected
                           ? 'bg-orange-500/20 border-orange-400 hover:bg-orange-500/30 ring-2 ring-orange-400 ring-opacity-50'
-                          : 'bg-indigo-500/15 border-indigo-500/40 hover:bg-indigo-500/25'
+                          : 'bg-brand-50 border-brand-200 hover:bg-brand-100'
                         }`}
                       style={getShiftStyle(new Date(shift.start_time), new Date(shift.end_time))}
                       onClick={(e) => handleShiftClick(e, shift)}
                     >
                       <div className="w-full px-0.5 text-center">
-                        <span className={`relative z-50 text-xs leading-tight break-words block ${isSelected ? 'text-orange-700 font-normal' : 'text-indigo-700'}`}>
+                        <span className={`relative z-50 text-xs leading-tight break-words block ${isSelected ? 'text-brand-700 font-normal' : 'text-brand-700'}`}>
                           {surname}
                         </span>
                       </div>
@@ -266,7 +268,8 @@ export default function ShiftCalendar({
           isOpen={!!selectedTemplateShift}
           onClose={() => setSelectedTemplateShift(null)}
           onSave={async (start, end) => {
-            await onShiftCreate(start, end)
+            if (onTemplateUpdate) await onTemplateUpdate(selectedTemplateShift.templateId, selectedTemplateShift.start, start, end)
+            else await onShiftCreate(start, end)
             setSelectedTemplateShift(null)
           }}
           onDelete={onTemplateDelete ? async () => {

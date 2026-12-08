@@ -17,7 +17,8 @@ const BottomNavigationContent = () => {
   if (
     session?.user?.role !== 'ADMIN' ||
     pathname.startsWith('/client') ||
-    pathname.startsWith('/trainer')
+    pathname.startsWith('/trainer') ||
+    !!searchParams.get('trainerToken')
   ) return null;
 
   // AU-1: ダイエットタブから会員を開いている間は、下部ナビをその会員用のタブ

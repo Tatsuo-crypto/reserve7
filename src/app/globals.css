@@ -280,7 +280,7 @@
     @apply text-[10px] leading-none;
   }
 
-  /* Calendar labels shrink only when their text needs it. */
+  /* All reservation types share one size; long labels wrap instead of shrinking. */
   .text-reservation {
     font-size: 9.5px;
     line-height: 1;

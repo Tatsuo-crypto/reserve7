@@ -6,6 +6,7 @@ import { useSession } from 'next-auth/react'
 import { useRouter, useSearchParams } from 'next/navigation'
 import { useEffect } from 'react'
 import { getStoreDisplayName } from '@/lib/auth-utils'
+import TrainerHeader from '@/components/trainer/TrainerHeader'
 import { getPlanRank } from '@/lib/utils/member'
 import Icon from '@/components/ui/icons'
 import Button from '@/components/ui/Button'
@@ -693,10 +694,11 @@ function NewReservationContent() {
 
   return (
     <div className={`min-h-screen bg-surface-base ${trainerToken ? 'pb-3 pt-[calc(3.5rem+0.75rem)]' : 'py-3'}`}>
+      {trainerToken && <TrainerHeader title="予約する" onBack={() => router.back()} />}
       <div className="max-w-2xl mx-auto px-3 sm:px-6 lg:px-8">
         {/* Header */}
         <div className="mb-3 text-center">
-          <h1 className="text-xl font-semibold text-text-primary">新規予約作成</h1>
+          {!trainerToken && <h1 className="text-xl font-semibold text-text-primary">新規予約作成</h1>}
           <div className="mt-2 flex items-center justify-center gap-2">
             <label htmlFor="bookingStore" className="text-xs font-normal text-text-secondary">店舗</label>
             <div className="relative">

@@ -129,14 +129,10 @@ export default function TrainerTemplateModal({ isOpen, onClose, token, onSave }:
             </div>
           ) : (
             <div className="space-y-4">
-              <p className="text-sm text-text-secondary mb-4">
-                曜日ごとの基本勤務時間を設定します。設定した時間はカレンダーに固定シフトとして表示されます。
-              </p>
-              
               {templates.map((template, index) => {
                 const dayName = DAYS_OF_WEEK.find(d => d.id === template.dayOfWeek)?.name
                 return (
-                  <div key={template.dayOfWeek} className="flex items-center space-x-4 p-3 rounded-lg border border-border-strong hover:bg-surface-base">
+                  <div key={template.dayOfWeek} className="grid grid-cols-[20px_minmax(0,1fr)] items-center gap-2 border-b border-border-subtle py-3">
                     <div className="flex items-center h-5">
                       <input
                         id={`day-${template.dayOfWeek}`}
@@ -146,13 +142,15 @@ export default function TrainerTemplateModal({ isOpen, onClose, token, onSave }:
                         className="focus:ring-brand-500 h-4 w-4 text-brand-600 border-border-strong rounded-lg"
                       />
                     </div>
-                    <label htmlFor={`day-${template.dayOfWeek}`} className="min-w-[3rem] text-sm font-normal text-text-secondary select-none cursor-pointer">
+                    <label htmlFor={`day-${template.dayOfWeek}`} className="text-sm font-normal text-text-secondary select-none cursor-pointer">
                       {dayName}曜日
                     </label>
                     
-                    <div className={`flex items-center space-x-2 ${!template.enabled ? 'opacity-50 pointer-events-none' : ''}`}>
+                    <div className={`col-start-2 grid min-w-0 grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-2 ${!template.enabled ? 'opacity-50' : ''}`}>
                       <input
                         type="time"
+                        aria-label={`${dayName}曜日の開始`}
+                        disabled={!template.enabled}
                         value={template.startTime}
                         onChange={(e) => handleChangeTime(index, 'startTime', e.target.value)}
                         className="shadow-sm focus:ring-brand-500 focus:border-brand-500 block w-full sm:text-sm border-border-strong rounded-lg"
@@ -160,6 +158,8 @@ export default function TrainerTemplateModal({ isOpen, onClose, token, onSave }:
                       <span className="text-text-secondary">〜</span>
                       <input
                         type="time"
+                        aria-label={`${dayName}曜日の終了`}
+                        disabled={!template.enabled}
                         value={template.endTime}
                         onChange={(e) => handleChangeTime(index, 'endTime', e.target.value)}
                         className="shadow-sm focus:ring-brand-500 focus:border-brand-500 block w-full sm:text-sm border-border-strong rounded-lg"

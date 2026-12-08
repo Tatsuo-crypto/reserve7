@@ -1,4 +1,5 @@
 import TrainerBottomNavigation from './[token]/TrainerBottomNavigation'
+import { Suspense } from 'react'
 
 export default function TrainerLayout({
   children,
@@ -8,7 +9,7 @@ export default function TrainerLayout({
   return (
     <>
       {children}
-      <TrainerBottomNavigation />
+      <Suspense fallback={null}><TrainerBottomNavigation /></Suspense>
     </>
   )
 }

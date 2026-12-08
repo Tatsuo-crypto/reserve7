@@ -308,6 +308,21 @@ test('personal calendar is scoped to the authenticated trainer across stores, no
   expect((await f.calendar.GET(new NextRequest('http://test/api/calendar?token=invalid&view=mine'))).status).toBe(401)
 })
 
+test('store booking view shows reservation names for every trainer without unnecessary emails or notes', async () => {
+  const f = fixture()
+  f.rows.reservations.push({ ...savedReservation('trainer-two'), notes: 'private note' }, { ...savedReservation('trainer-one'), id: 'another-booking' })
+  const result = await f.calendar.GET(new NextRequest(`http://test/api/calendar?token=token-two&view=store&storeId=${one.id}&scope=reservations`))
+  const data = (await result.json()).data
+  expect(data.reservations).toHaveLength(2)
+  for (const row of data.reservations) {
+    expect(row.title).toBe('確認会員1/4')
+    expect(row.client).toEqual({ id: 'member-one', fullName: '確認会員A', plan: '月4回' })
+    expect(row.notes).toBeUndefined()
+    expect(row.trainerId).toBeTruthy()
+  }
+  expect(JSON.stringify(data)).not.toMatch(/a@example\.test|private note/)
+})
+
 test('booking slots combine personal conflicts, store capacity and store-wide blocked time', async () => {
   const f = fixture()
   f.rows.reservations.push(
@@ -403,8 +418,8 @@ for (const width of [375, 1280]) {
     expect(writes[0]).toMatchObject({ calendarId: one.id, clientId: 'member-one', trainerId: 'trainer-two' })
     await expect(page.getByText('予約が正常に作成されました', { exact: true })).toBeVisible()
     await expect(page).toHaveURL(/\/trainer\/token-two$/)
-    await expect(page.getByRole('heading', { name: '担当予定', exact: true })).toBeVisible()
-    await expect(page.locator('[data-personal-schedule="true"]')).toBeVisible()
+    await expect(page.getByRole('heading', { name: '店舗予約', exact: true })).toBeVisible()
+    await expect(page.locator('[data-store-booking-calendar="true"]')).toBeVisible()
     expect(errors).toEqual([])
   })
 }
@@ -507,8 +522,8 @@ for (const width of [375, 1280]) {
       }
       await route.fulfill({ json: result })
     })
-    await page.goto(`/trainer/token-two?storeId=${one.id}`)
-    await expect(page.getByRole('alert').filter({ hasText: '担当予定を取得できませんでした' })).toBeVisible()
+    await page.goto(`/trainer/token-two?view=mine&storeId=${one.id}`)
+    await expect(page.getByRole('alert').filter({ hasText: '予約を取得できませんでした' })).toBeVisible()
     calendarUnavailable = false
     await page.getByRole('button', { name: '担当予定を再取得', exact: true }).click()
     const firstStoreEvent = page.getByTitle(/^1号店 確認会員/)
@@ -551,7 +566,10 @@ for (const width of [375, 1280]) {
     await expect(secondStoreEvent).toHaveCSS('background-color', 'rgb(234, 88, 12)')
     await expect(page.locator('[data-calendar-legend]').getByText(/^[12]号店$/)).toHaveCount(2)
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
-    await page.getByRole('button', { name: '予約を作成', exact: true }).click()
+    await expect(page.locator('header').getByRole('button', { name: '予約する', exact: true })).toHaveCount(0)
+    await page.getByRole('link', { name: '店舗予約', exact: true }).click()
+    await page.locator('[data-calendar-date="2026-12-03"]').click()
+    await page.getByRole('button', { name: '12:00〜13:00に予約する', exact: true }).click()
     await expect(page).toHaveURL(/\/admin\/reservations\/new\?/)
     expect(new URL(page.url()).searchParams.get('trainerId')).toBe('trainer-two')
     expect(new URL(page.url()).searchParams.get('storeId')).toBe(two.id)

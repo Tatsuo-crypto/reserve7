@@ -109,7 +109,7 @@ function NavigationContent() {
   const activeTab = getActiveTab()
 
   // Don't show global navigation on client pages (they have their own headers)
-  if (pathname && (pathname.startsWith('/client/') || pathname.startsWith('/trainer/'))) {
+  if (pathname && (pathname.startsWith('/client/') || pathname.startsWith('/trainer/') || (pathname === '/admin/reservations/new' && searchParams.get('trainerToken')))) {
     return null
   }
 

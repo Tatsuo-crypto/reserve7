@@ -1,0 +1,123 @@
+import { test, expect, chromium, webkit } from '@playwright/test'
+import { RESERVATION_STORES } from '../../src/lib/reservation-store'
+const { createTrainerPreview } = require('../fixtures/trainer-preview.cjs')
+
+test.use({ timezoneId: 'Asia/Tokyo', serviceWorkers: 'block' })
+
+for (const width of [320, 390, 1280]) {
+  test(`five bookings, single-line guests and consistent trainer controls at ${width}px`, async ({ page }, testInfo) => {
+    await page.setViewportSize({ width, height: 844 })
+    await page.clock.install({ time: new Date('2026-12-07T08:00:00+09:00') })
+    const fixture = createTrainerPreview(new Date('2026-12-07T08:00:00+09:00'))
+    const errors: string[] = []
+    page.on('pageerror', error => errors.push(error.message))
+    await page.route('**/api/**', async route => {
+      const url = new URL(route.request().url())
+      if (url.pathname === '/api/calendar') {
+        const names = ['森下1/4', 'ゲスト\n三宅', '上村3/10', '西島4/7', '予約不可', '米谷1/4', '竹田2/4']
+        const reservations = [7, 8].flatMap(day => names.slice(0, day === 7 ? 7 : 6).map((title, index) => ({
+          id: `${day}-${index}`, title,
+          startTime: `2026-12-${String(day).padStart(2, '0')}T${String(index + 1).padStart(2, '0')}:00:00Z`,
+          endTime: `2026-12-${String(day).padStart(2, '0')}T${String(index + 2).padStart(2, '0')}:00:00Z`,
+          calendarId: RESERVATION_STORES[1].calendarId, trainerId: fixture.actor.id,
+          client: { id: index === 1 ? 'guest' : `member-${index}`, fullName: index === 1 ? '三宅' : title.replace(/\d+\/\d+$/, ''), plan: '月4回' },
+        })))
+        return route.fulfill({ json: { data: { reservations, shifts: [], templates: [], trainers: [], weekStartsOn: 1 } } })
+      }
+      const result = await fixture.handle(route.request().method(), route.request().url(), route.request().postDataJSON() || {})
+      await route.fulfill({ status: result.status, json: result.body })
+    })
+    await page.goto('/trainer/preview')
+    const seventh = page.locator('[data-calendar-date="2026-12-07"]')
+    const eighth = page.locator('[data-calendar-date="2026-12-08"]')
+    await expect(seventh.locator('[data-calendar-reservation]')).toHaveCount(5)
+    await expect(seventh.locator('[data-calendar-overflow]')).toHaveText('+2')
+    await expect(eighth.locator('[data-calendar-reservation]')).toHaveCount(5)
+    await expect(eighth.locator('[data-calendar-overflow]')).toHaveText('+1')
+    const guest = seventh.locator('[data-calendar-reservation]').filter({ hasText: '三宅' })
+    await expect(guest).toHaveText('三宅')
+    await expect(guest.locator('[data-calendar-label-line]')).toHaveCount(1)
+    await expect(guest).toHaveCSS('font-size', '9.5px')
+    await expect(seventh.locator('[data-calendar-reservation]').filter({ hasText: '予約不可' }).locator('[data-calendar-label-line]')).toHaveCount(1)
+    await expect(seventh.locator('[data-calendar-reservation]').first()).toHaveCSS('font-size', '9.5px')
+    await expect(page.locator('[data-calendar-legend] > div')).toHaveCSS('font-size', '9.5px')
+    for (const name of ['前の月', '次の月', '予約状況を更新']) {
+      const button = page.getByRole('button', { name, exact: true })
+      await expect(button.locator('svg')).toHaveAttribute('width', '16')
+      await expect(button).toHaveCSS('width', '44px')
+    }
+    await expect(page.locator('header').getByRole('button', { name: '戻る', exact: true })).toHaveCount(0)
+    await expect(page.locator('header').getByRole('button', { name: '予約する', exact: true })).toHaveCount(0)
+    await expect(page.locator('[data-trainer-identity]')).toContainText(fixture.actor.name)
+    const selector = page.getByRole('button', { name: '店舗を選択：2号店', exact: true })
+    await expect(selector).toHaveCSS('border-radius', '9999px')
+    await selector.click()
+    await expect(page.locator('#trainer-store-menu')).toHaveCSS('border-radius', '16px')
+    await expect(page.getByRole('button', { name: '2号店', exact: true })).toHaveAttribute('aria-pressed', 'true')
+    await page.screenshot({ path: testInfo.outputPath(`trainer-store-menu-${width}.png`), fullPage: true })
+    await page.keyboard.press('Escape')
+    await expect(selector).toBeFocused()
+    await expect(page.locator('#trainer-store-menu')).toHaveCount(0)
+    await selector.click()
+    await page.getByRole('button', { name: '1号店', exact: true }).click()
+    await expect(page.getByRole('button', { name: '店舗を選択：1号店', exact: true })).toBeVisible()
+    await expect(page.locator('#trainer-store-menu')).toHaveCount(0)
+    const fits = await seventh.evaluate(day => Array.from(day.querySelectorAll('[data-calendar-reservation], [data-calendar-overflow]')).every(item => item.getBoundingClientRect().bottom <= day.getBoundingClientRect().bottom))
+    expect(fits).toBe(true)
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+    await page.screenshot({ path: testInfo.outputPath(`trainer-calendar-${width}.png`), fullPage: true })
+    await seventh.locator('[data-calendar-overflow]').click()
+    await expect(page.locator('[data-store-day-reservation]')).toHaveCount(7)
+    await page.getByRole('button', { name: '月表示', exact: true }).click()
+    await expect(seventh).toBeVisible()
+    await page.getByRole('link', { name: 'シフト', exact: true }).click()
+    await expect(page.locator('[data-trainer-identity]')).toContainText(fixture.actor.name)
+    await expect(page.locator('header').getByText('2号店', { exact: true })).toBeVisible()
+    await expect(page.locator('header').getByRole('link', { name: '戻る', exact: true })).toHaveCount(0)
+    expect(fixture.writes).toEqual([])
+    expect(errors).toEqual([])
+  })
+}
+
+for (const engine of ['chromium', 'webkit'] as const) {
+  test.describe(`${engine} phone calendar height`, () => {
+    for (const viewport of [{ width: 320, height: 480 }, { width: 390, height: 664 }, { width: 430, height: 740 }]) {
+      test(`six-week month remains readable and scrolls to the end at ${viewport.width}x${viewport.height}`, async ({}, testInfo) => {
+        const browser = await ({ chromium, webkit }[engine]).launch()
+        const context = await browser.newContext({ viewport, isMobile: true, hasTouch: true, timezoneId: 'Asia/Tokyo', serviceWorkers: 'block', baseURL: process.env.PLAYWRIGHT_BASE_URL || 'http://localhost:3000' })
+        const page = await context.newPage()
+        try {
+        await page.clock.install({ time: new Date('2026-08-01T08:00:00+09:00') })
+        const fixture = createTrainerPreview(new Date('2026-08-01T08:00:00+09:00'))
+        await page.route('**/api/**', async route => {
+          const url = new URL(route.request().url())
+          if (url.pathname === '/api/calendar') return route.fulfill({ json: { data: {
+            reservations: ['長谷川10/10', 'ゲスト\n三宅', '予約不可', '上村3/10', '西島1/7', '米谷1/4', '竹田2/4'].map((title, index) => ({
+              id: `booking-${index}`, title, trainerId: fixture.actor.id, calendarId: RESERVATION_STORES[1].calendarId,
+              startTime: `2026-08-03T${String(index + 1).padStart(2, '0')}:00:00Z`, endTime: `2026-08-03T${String(index + 2).padStart(2, '0')}:00:00Z`,
+              client: { id: index === 1 ? 'guest' : index === 2 ? 'blocked' : `member-${index}`, fullName: title.replace(/\d+\/\d+$/, ''), plan: '月10回' },
+            })), shifts: [], trainers: [], templates: [], weekStartsOn: 1,
+          } } })
+          const result = await fixture.handle(route.request().method(), route.request().url(), route.request().postDataJSON() || {})
+          await route.fulfill({ status: result.status, json: result.body })
+        })
+        await page.goto('/trainer/preview')
+        const day = page.locator('[data-calendar-date="2026-08-03"]')
+        await expect(day.locator('[data-calendar-reservation]')).toHaveCount(5)
+        await expect(day.locator('[data-calendar-overflow]')).toHaveText('+2')
+        const grid = page.locator('[data-store-booking-calendar] .grid-cols-7').last()
+        await expect(grid).toHaveAttribute('style', /repeat\(6,/)
+        for (const chip of await day.locator('[data-calendar-reservation]').all()) await expect(chip).toHaveCSS('font-size', '9.5px')
+        await expect(day.locator('[data-calendar-reservation]').filter({ hasText: '三宅' }).locator('[data-calendar-label-line]')).toHaveCount(1)
+        expect(await day.evaluate(element => Array.from(element.querySelectorAll('[data-calendar-reservation], [data-calendar-overflow]')).every(chip => chip.getBoundingClientRect().bottom <= element.getBoundingClientRect().bottom + 0.5))).toBe(true)
+        await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight))
+        await expect.poll(() => page.evaluate(() => document.querySelector('[data-calendar-legend]')!.getBoundingClientRect().bottom - document.querySelector('[data-bottom-nav]')!.getBoundingClientRect().top)).toBeLessThanOrEqual(-2)
+        expect(await page.locator('header').evaluate(header => header.getBoundingClientRect().top)).toBe(0)
+        expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+        await page.screenshot({ path: testInfo.outputPath(`six-week-phone-${engine}-${viewport.width}.png`) })
+        expect(fixture.writes).toEqual([])
+        } finally { await browser.close() }
+      })
+    }
+  })
+}
