@@ -42,6 +42,7 @@ interface Trainer {
   id: string
   name: string
   email: string
+  storeId?: string
 }
 
 const HOUR_HEIGHT = 48
@@ -79,7 +80,12 @@ interface TimelineViewProps {
 }
 
 export default function TimelineView({ selectedDate, events, shifts = [], templates = [], trainers: trainerOptions = [], onBack, onEventsUpdate, onDateChange, trainerToken, calendarStoreId, personalTrainerId }: TimelineViewProps) {
-  const trainers = useMemo(() => personalTrainerId ? trainerOptions.filter(trainer => trainer.id === personalTrainerId) : trainerOptions, [trainerOptions, personalTrainerId])
+  const trainers = useMemo(() => {
+    if (personalTrainerId) return trainerOptions.filter(trainer => trainer.id === personalTrainerId)
+    const store = getReservationStore(calendarStoreId)
+    return trainerOptions.filter(trainer => !store || !trainer.storeId || trainer.storeId === store.id
+      || events.some(event => event.date === selectedDate && event.trainerId === trainer.id))
+  }, [trainerOptions, personalTrainerId, calendarStoreId, events, selectedDate])
   const containerRef = useRef<HTMLDivElement>(null)
   const [availableHeight, setAvailableHeight] = useState<number | null>(null)
   useEffect(() => {
@@ -579,7 +585,7 @@ export default function TimelineView({ selectedDate, events, shifts = [], templa
         <div className="flex border-b border-border-strong ml-12">
           {trainers.map((trainer) => (
             <div key={trainer.id} className="flex-1 text-center py-2 font-normal text-text-secondary border-l border-border-strong bg-surface-base">
-              {trainer.name}
+              <span data-trainer-column={trainer.id}>{trainer.name}</span>
             </div>
           ))}
           {/* Fallback column for unassigned if needed, or just hide?

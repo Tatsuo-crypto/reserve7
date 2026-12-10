@@ -45,7 +45,7 @@ function createReadOnlyTrainerPreview() {
     if (url.pathname === '/api/calendar') {
       const data = body.data || body
       data.reservations = (data.reservations || []).map(row => ({ id: row.id, title: row.title, startTime: row.startTime, endTime: row.endTime, calendarId: row.calendarId, trainerId: row.trainerId, client: { id: row.client?.id, fullName: row.client?.fullName, plan: row.client?.plan } }))
-      data.trainers = (data.trainers || []).map(row => ({ id: row.id, name: row.name }))
+      data.trainers = (data.trainers || []).map(row => ({ id: row.id, name: row.name, storeId: row.storeId }))
     }
     if (url.pathname === '/api/admin/trainers') body.trainers = (body.trainers || []).map(row => ({ id: row.id, full_name: row.full_name, store_id: row.store_id, status: row.status }))
     if (url.pathname === '/api/admin/members') {

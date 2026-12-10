@@ -84,6 +84,7 @@ interface Trainer {
   id: string
   name: string
   email: string
+  storeId?: string
 }
 
 type CalendarApiData = {

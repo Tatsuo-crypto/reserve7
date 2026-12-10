@@ -279,14 +279,34 @@ test('store-label backfill reuses only future saved member bookings without touc
   } finally { await db.close() }
 })
 
-test('booking trainer options and timeline columns contain all active trainers from both stores', async () => {
+test('booking allows all active trainers but store shift backgrounds contain only the home-store trainers', async () => {
   const f = fixture()
+  f.rows.trainer_shift_templates.push(
+    { id: 'template-one', trainer_id: 'trainer-one', day_of_week: 3, start_time: '09:00:00', end_time: '21:00:00' },
+    { id: 'template-two', trainer_id: 'trainer-two', day_of_week: 3, start_time: '10:00:00', end_time: '17:00:00' },
+  )
   const response = await f.trainers.GET(new NextRequest('http://test/api/admin/trainers?booking=true&storeId=ignored'))
   expect((await response.json()).trainers.map((trainer: any) => trainer.id)).toEqual(['trainer-one', 'trainer-two'])
   const calendar = await f.calendar.GET(new NextRequest(`http://test/api/calendar?token=token-two&storeId=${one.id}&scope=availability`))
   const data = (await calendar.json()).data
   expect(data.calendarId).toBe(one.calendarId)
   expect(data.trainers.map((trainer: any) => trainer.id)).toEqual(['trainer-one', 'trainer-two'])
+  expect(data.shifts.map((shift: any) => shift.trainerId)).toEqual(['trainer-one'])
+  expect(data.templates.map((shift: any) => shift.trainerId)).toEqual(['trainer-one'])
+  expect(data.trainers.find((trainer: any) => trainer.id === 'trainer-two').storeId).toBe(two.id)
+  f.setUser({ id: 'admin', isAdmin: true, storeId: two.id, calendarId: two.calendarId })
+  const second = (await (await f.calendar.GET(new NextRequest('http://test/api/calendar?scope=availability'))).json()).data
+  expect(second.shifts.map((shift: any) => shift.trainerId)).toEqual(['trainer-two'])
+  expect(second.templates.map((shift: any) => shift.trainerId)).toEqual(['trainer-two'])
+})
+
+test('a logged-in trainer can use another trainer working hours without using their own shifts', async () => {
+  const f = fixture()
+  f.rows.trainer_shifts = []
+  f.rows.trainer_shift_templates.push({ trainer_id: 'trainer-one', day_of_week: 4, start_time: '10:00:00', end_time: '17:00:00' })
+  const get = async (trainerId: string) => (await (await f.slotsApi.GET(new NextRequest(`http://test/api/trainer/booking-slots?token=token-two&trainerId=${trainerId}&storeId=${one.id}&date=2026-12-10&duration=60`))).json()).slots
+  expect(await get('trainer-two')).toEqual([])
+  expect((await get('trainer-one')).map((slot: any) => slot.localStart)).toContain('2026-12-10T16:00')
 })
 
 test('personal calendar is scoped to the authenticated trainer across stores, not request-supplied trainer or store ids', async () => {

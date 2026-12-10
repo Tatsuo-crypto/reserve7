@@ -213,7 +213,7 @@ export async function GET(request: NextRequest) {
 
     let trainersQuery = supabaseAdmin
       .from('trainers')
-      .select('id, full_name, email')
+      .select('id, full_name, email, store_id')
       .eq('status', 'active')
     if (!user.isAdmin && !user.isTrainer) trainersQuery = trainersQuery.eq('store_id', storeId)
     const { data: trainers, error: trainerError } = await trainersQuery
@@ -223,7 +223,7 @@ export async function GET(request: NextRequest) {
       return createErrorResponse('トレーナー情報の取得に失敗しました', 500)
     }
 
-    const trainerIds = personalView ? [user.id] : (trainers || []).map(t => t.id)
+    const trainerIds = personalView ? [user.id] : (trainers || []).filter(t => t.store_id === storeId).map(t => t.id)
 
     let shiftsQuery = trainerIds.length > 0
       ? supabaseAdmin
@@ -322,6 +322,7 @@ export async function GET(request: NextRequest) {
         id: t.id,
         name: t.full_name,
         email: t.email,
+        storeId: t.store_id,
       })),
       weekStartsOn: !personalView && calendarId === 'tandjgym2goutenn@gmail.com' ? 0 : 1,
     })
