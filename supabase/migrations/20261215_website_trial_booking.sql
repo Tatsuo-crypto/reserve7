@@ -7,7 +7,10 @@
 -- reservation/blocked-time statements now acquire the advisory lock before row
 -- locks, and both known RPCs acquire it before their explicit row locks.
 -- Validate BOTH RPCs before rewriting either. Only exact upstream bodies from
--- 20261205 recoverable/preserve-training are accepted; custom bodies abort.
+-- 20261205 recoverable/preserve-training and the strictly reviewed production
+-- formatting captured 2026-12-17 are accepted; custom bodies abort. The captured
+-- production bodies have identical SQL tokens to the preserve-training source.
+-- Matching remains exact; no whitespace/comment normalization runs on live SQL.
 DO $trial_restore_compat$
 DECLARE
   config record;
@@ -23,12 +26,12 @@ DECLARE
 BEGIN
   FOR config IN SELECT * FROM (VALUES
     ('restore_cancelled_reservation','public.restore_cancelled_reservation(uuid,text,text)',
-      '2d91a87f64d0cf81d288045c50422546','2e5c30ca654aabd34c97bb5b8426d0ee',
-      '36c36399063ac224b71eb574682b44af','0ef75192c8140fef77f080af527e0f42'),
+      '2d91a87f64d0cf81d288045c50422546','2e5c30ca654aabd34c97bb5b8426d0ee','bead6aa0a85c6e0b198450b6fe5487b9',
+      '36c36399063ac224b71eb574682b44af','0ef75192c8140fef77f080af527e0f42','03d8a92dd5f7f1e3d303c8cebeeb7209'),
     ('cancel_reservation_recoverably','public.cancel_reservation_recoverably(uuid,text)',
-      'ac9db77acc43a61391c85ed7c61ecc59','1cadfd9e01e10b8a783975d1d2937bc2',
-      '58f410c387933bd29f278140dab24893','c4c75b9fabbb9d5aeebf29fe52b5f118')
-  ) AS known(name,signature,old_hash_one,old_hash_two,new_hash_one,new_hash_two)
+      'ac9db77acc43a61391c85ed7c61ecc59','1cadfd9e01e10b8a783975d1d2937bc2','0e2123eee4f102719455c5b3385f247b',
+      '58f410c387933bd29f278140dab24893','c4c75b9fabbb9d5aeebf29fe52b5f118','4b67882fa554d094167d9b68e4fafadd')
+  ) AS known(name,signature,old_hash_one,old_hash_two,old_hash_three,new_hash_one,new_hash_two,new_hash_three)
   LOOP
     function_oid := to_regprocedure(config.signature);
     IF function_oid IS NULL THEN CONTINUE; END IF;
@@ -38,14 +41,14 @@ BEGIN
       RAISE EXCEPTION 'Unsupported % attributes: review before applying website trials',config.name;
     END IF;
     source_hash := md5(source_body);
-    IF source_hash IN (config.new_hash_one,config.new_hash_two) THEN CONTINUE; END IF;
-    IF source_hash NOT IN (config.old_hash_one,config.old_hash_two) THEN
+    IF source_hash IN (config.new_hash_one,config.new_hash_two,config.new_hash_three) THEN CONTINUE; END IF;
+    IF source_hash NOT IN (config.old_hash_one,config.old_hash_two,config.old_hash_three) THEN
       RAISE EXCEPTION 'Unsupported % definition: review its lock order before applying website trials',config.name;
     END IF;
     patched_body := replace(source_body,E'\nBEGIN\n',E'\nBEGIN\n  PERFORM pg_advisory_xact_lock(79021215,1);\n');
     patched_body := replace(patched_body,E'  LOCK TABLE public.reservations IN SHARE ROW EXCLUSIVE MODE;\n',E'  -- Reservation writers share the advisory lock above.\n');
     patched_body := replace(patched_body,E'    LOCK TABLE public.blocked_times IN SHARE MODE;\n',E'    -- Blocked-time writers share the advisory lock above.\n');
-    IF md5(patched_body) NOT IN (config.new_hash_one,config.new_hash_two) THEN
+    IF md5(patched_body) NOT IN (config.new_hash_one,config.new_hash_two,config.new_hash_three) THEN
       RAISE EXCEPTION 'Could not safely align reservation RPC locks';
     END IF;
     source_definition := pg_get_functiondef(function_oid);
@@ -81,7 +84,7 @@ WITH approved(store_key,store_id,surname,priority) AS (VALUES
   ('musashisakai','43296d78-13f3-4061-8d75-d38dfe907a5d'::uuid,'森下',20)
 ), matched AS (
   SELECT a.store_key,t.id,a.priority,count(*) OVER (PARTITION BY a.store_key,a.surname) AS matches
-  FROM approved a JOIN public.trainers t ON t.store_id=a.store_id AND t.status='active'
+  FROM approved a JOIN public.trainers t ON t.store_id::text=a.store_id::text AND t.status='active'
   AND regexp_replace(t.full_name,'[[:space:]　]','','g') LIKE a.surname || '%'
 )
 INSERT INTO public.website_trial_trainers(store_key,trainer_id,priority)
@@ -140,7 +143,7 @@ LANGUAGE sql STABLE SET search_path=public,pg_temp AS $$
   )
   SELECT w.work_date,w.local_time,w.slot_start,w.slot_end,t.id,w.calendar_id,a.priority
   FROM windows w JOIN public.website_trial_trainers a ON a.store_key=w.store_key
-    JOIN public.trainers t ON t.id=a.trainer_id AND t.store_id=w.store_id AND t.status='active'
+    JOIN public.trainers t ON t.id=a.trainer_id AND t.store_id::text=w.store_id::text AND t.status='active'
   WHERE w.slot_start>=p_now
     AND (
       EXISTS (SELECT 1 FROM public.trainer_shifts sh WHERE sh.trainer_id=t.id
