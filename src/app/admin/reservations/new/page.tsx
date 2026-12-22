@@ -29,6 +29,14 @@ type Trainer = {
   status: 'active' | 'inactive'
 }
 
+const DEFAULT_RESERVATION_DURATION = 60
+const STANDARD_RESERVATION_DURATIONS = [30, 60, 90, 120]
+const TRIAL_RESERVATION_DURATIONS = [20, 30, 40, 60, 90, 120]
+
+function getStandardReservationDuration(duration: number) {
+  return STANDARD_RESERVATION_DURATIONS.includes(duration) ? duration : DEFAULT_RESERVATION_DURATION
+}
+
 // Helper function to get default datetime (today at 12:00)
 function getDefaultDateTime() {
   return `${new Date(Date.now() + 9 * 60 * 60 * 1000).toISOString().slice(0, 10)}T12:00`
@@ -70,7 +78,7 @@ function NewReservationContent() {
   const [formData, setFormData] = useState({
     clientId: '',
     startTime: '',
-    duration: 60, // Default 60 minutes
+    duration: DEFAULT_RESERVATION_DURATION,
     calendarId: '', // Will be set based on user's store
     notes: '',
     isBlocked: false, // New field for blocked time
@@ -402,7 +410,7 @@ function NewReservationContent() {
     setFormData({
       clientId: '',
       startTime: getDefaultDateTime(),
-      duration: 60,
+      duration: DEFAULT_RESERVATION_DURATION,
       calendarId: formData.calendarId,
       notes: '',
       isBlocked: false,
@@ -512,9 +520,6 @@ function NewReservationContent() {
       if (isNaN(startDateTime.getTime())) {
         throw new Error('有効な日時を入力してください')
       }
-
-      // Calculate end time based on duration
-      const endDateTime = new Date(startDateTime.getTime() + formData.duration * 60 * 1000)
 
       // Prepare data for API
       let requestData: any
@@ -674,6 +679,18 @@ function NewReservationContent() {
     return now.toISOString().slice(0, 16) // Format for datetime-local input
   }
 
+  const handleReservationTypeChange = (type: 'client' | 'trial' | 'guest' | 'training') => {
+    setFormData(prev => ({
+      ...prev,
+      isBlocked: false,
+      isTrial: type === 'trial',
+      isGuest: type === 'guest',
+      isTraining: type === 'training',
+      clientId: '',
+      duration: type === 'trial' ? prev.duration : getStandardReservationDuration(prev.duration),
+    }))
+  }
+
   if (status === 'loading') {
     return (
       <div className="min-h-screen bg-surface-base flex items-center justify-center">
@@ -691,6 +708,20 @@ function NewReservationContent() {
   if (!isSessionAdmin && !isTrainerAuth) {
     return null // Will redirect
   }
+
+  const trialEndTime = formData.isTrial && !trainerToken && formData.startTime
+    ? new Date(Date.parse(`${formData.startTime}:00+09:00`) + formData.duration * 60_000)
+    : null
+  const trialEndPreview = trialEndTime && !Number.isNaN(trialEndTime.getTime())
+    ? trialEndTime.toLocaleString('ja-JP', {
+      timeZone: 'Asia/Tokyo',
+      month: 'numeric',
+      day: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+      hourCycle: 'h23',
+    })
+    : null
 
   return (
     <div className={`min-h-screen bg-surface-base ${trainerToken ? 'pb-3 pt-[calc(3.5rem+0.75rem)]' : 'py-3'}`}>
@@ -762,7 +793,7 @@ function NewReservationContent() {
                     name="reservationType"
                     value="client"
                     checked={!formData.isBlocked && !formData.isTrial && !formData.isGuest && !formData.isTraining}
-                    onChange={() => setFormData(prev => ({ ...prev, isBlocked: false, isTrial: false, isGuest: false, isTraining: false, clientId: '' }))}
+                    onChange={() => handleReservationTypeChange('client')}
                     className="sr-only"
                   />
                   <Icon name="user" size={16} className="text-brand-600" />
@@ -778,7 +809,7 @@ function NewReservationContent() {
                     name="reservationType"
                     value="trial"
                     checked={formData.isTrial}
-                    onChange={() => setFormData(prev => ({ ...prev, isBlocked: false, isTrial: true, isGuest: false, isTraining: false, clientId: '' }))}
+                    onChange={() => handleReservationTypeChange('trial')}
                     className="sr-only"
                   />
                   <Icon name="star" size={16} className="text-blue-700" />
@@ -794,7 +825,7 @@ function NewReservationContent() {
                     name="reservationType"
                     value="guest"
                     checked={formData.isGuest}
-                    onChange={() => setFormData(prev => ({ ...prev, isBlocked: false, isTrial: false, isGuest: true, isTraining: false, clientId: '' }))}
+                    onChange={() => handleReservationTypeChange('guest')}
                     className="sr-only"
                   />
                   <Icon name="userGroup" size={16} className="text-purple-700" />
@@ -828,6 +859,7 @@ function NewReservationContent() {
                         isTrial: false,
                         isGuest: false,
                         clientId: '',
+                        duration: getStandardReservationDuration(prev.duration),
                         blockedDate: date || prev.blockedDate, // Use extracted date or keep existing
                         blockedStartTime: time || prev.blockedStartTime, // Use extracted time or keep existing
                         blockedEndTime: blockedEndTime, // Set as 1 hour after start
@@ -848,7 +880,7 @@ function NewReservationContent() {
                     name="reservationType"
                     value="training"
                     checked={formData.isTraining}
-                    onChange={() => setFormData(prev => ({ ...prev, isBlocked: false, isTrial: false, isGuest: false, isTraining: true, clientId: '' }))}
+                    onChange={() => handleReservationTypeChange('training')}
                     className="sr-only"
                   />
                   <Icon name="bookOpen" size={16} className="text-orange-700" />
@@ -1127,7 +1159,7 @@ function NewReservationContent() {
                   <label htmlFor="duration" className="mb-1 block text-xs font-normal text-text-secondary">時間 *</label>
                   <select id="duration" value={formData.duration} onChange={event => setFormData(prev => ({ ...prev, duration: Number(event.target.value) }))}
                     className="w-full min-w-0 rounded-lg border border-border-strong px-2 py-2 text-sm focus:border-brand-500 focus:ring-2 focus:ring-brand-500" required>
-                    {[30, 60, 90, 120].map(minutes => <option key={minutes} value={minutes}>{minutes}分</option>)}
+                    {STANDARD_RESERVATION_DURATIONS.map(minutes => <option key={minutes} value={minutes}>{minutes}分</option>)}
                   </select>
                 </div>
                 <TrainerBookingTimePicker token={trainerToken} storeId={formData.calendarId} trainerId={formData.trainerId || trainerInfo?.id || ''}
@@ -1161,11 +1193,13 @@ function NewReservationContent() {
                     className="w-full min-w-0 text-sm px-2 py-2 border border-border-strong rounded-lg focus:ring-2 focus:ring-brand-500 focus:border-transparent"
                     required
                   >
-                    <option value={30}>30分</option>
-                    <option value={60}>60分</option>
-                    <option value={90}>90分</option>
-                    <option value={120}>120分</option>
+                    {(formData.isTrial ? TRIAL_RESERVATION_DURATIONS : STANDARD_RESERVATION_DURATIONS).map(minutes => (
+                      <option key={minutes} value={minutes}>{minutes}分</option>
+                    ))}
                   </select>
+                  {trialEndPreview && (
+                    <p className="mt-1 text-xs text-text-secondary" role="status">終了予定 {trialEndPreview}</p>
+                  )}
                 </div>
               </div>
             )}

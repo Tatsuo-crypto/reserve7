@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useEffect, Suspense, useRef } from 'react'
+import { useState, useEffect, Suspense } from 'react'
 import { useSession } from 'next-auth/react'
 import { useRouter, useSearchParams } from 'next/navigation'
 import Link from 'next/link'
@@ -18,18 +18,20 @@ import {
 } from '@/lib/utils/member'
 import { useStoreChange } from '@/hooks/useStoreChange'
 import { countsAsMember } from '@/lib/membership-ledger'
-import { fetchJsonCached, invalidateClientFetchCache } from '@/lib/client-fetch-cache'
+import { invalidateClientFetchCache } from '@/lib/client-fetch-cache'
 
 function MembersPageContent() {
-  const { count: storeChangeCount } = useStoreChange()
+  const { count: storeChangeCount, currentStoreId } = useStoreChange()
   const { data: session, status } = useSession()
   const router = useRouter()
   const searchParams = useSearchParams()
   const trainerToken = searchParams.get('trainerToken')
+  const canViewMembers = status === 'authenticated' && session?.user?.role === 'ADMIN'
+  const memberScope = JSON.stringify([session?.user?.id ?? session?.user?.email, currentStoreId, storeChangeCount])
   const [members, setMembers] = useState<Member[]>([])
-  const [loading, setLoading] = useState(true)
+  const [loadedMemberScope, setLoadedMemberScope] = useState<string | null>(null)
+  const [selectedPlan, setSelectedPlan] = useState<string | null>(null)
   const [error, setError] = useState('')
-  const fetchRequestIdRef = useRef(0)
 
   // Check admin access
   useEffect(() => {
@@ -46,32 +48,39 @@ function MembersPageContent() {
 
   // Fetch members
   useEffect(() => {
+    if (!canViewMembers) return
+
+    const controller = new AbortController()
+    setSelectedPlan(null)
+    setMembers([])
+    setError('')
+
     const fetchMembers = async () => {
-      const requestId = ++fetchRequestIdRef.current
       try {
-        setLoading(true)
-        setError('')
-        const result = await fetchJsonCached<any>(`/api/admin/members?compact=true&_storeVersion=${storeChangeCount}`, undefined, 15_000)
-        if (requestId !== fetchRequestIdRef.current) return
+        // The server scopes this list to the session and current store cookie.
+        const response = await fetch('/api/admin/members?compact=true', {
+          cache: 'no-store',
+          signal: controller.signal,
+        })
+        if (!response.ok) throw new Error(`HTTP ${response.status}`)
+        const result = await response.json()
+        if (controller.signal.aborted) return
         const data = result.data || result
         setMembers(data.members || [])
-        setError('')
       } catch (error) {
-        if (requestId !== fetchRequestIdRef.current) return
+        if (controller.signal.aborted) return
         console.error('Fetch Error:', error)
         setError('会員データを取得できませんでした。画面を再読み込みしてください。')
       } finally {
-        if (requestId === fetchRequestIdRef.current) {
-          setLoading(false)
+        if (!controller.signal.aborted) {
+          setLoadedMemberScope(memberScope)
         }
       }
     }
 
-    // 認証済みの場合データを取得
-    if (status === 'authenticated') {
-      fetchMembers()
-    }
-  }, [status, storeChangeCount])
+    fetchMembers()
+    return () => controller.abort()
+  }, [canViewMembers, memberScope])
 
   const [showDeleteModal, setShowDeleteModal] = useState(false)
   const [memberToDelete, setMemberToDelete] = useState<{ id: string, name: string } | null>(null)
@@ -181,7 +190,7 @@ function MembersPageContent() {
   }
 
   // データ読み込み中
-  if (loading) {
+  if (!canViewMembers || loadedMemberScope !== memberScope) {
     return (
       <div className="min-h-screen flex items-center justify-center">
         <div className="text-sm font-semibold">会員データを読み込み中...</div>
@@ -196,20 +205,24 @@ function MembersPageContent() {
   const countedMembers = activeMembers.filter(m => countsAsMember(m))
   const totalActive = countedMembers.length
 
-  const planCounts = activeMembers.reduce((acc, member) => {
+  const membersByPlan = new Map<string, Member[]>()
+  for (const member of activeMembers) {
     const plan = member.plan || '未設定'
-    acc[plan] = (acc[plan] || 0) + 1
-    return acc
-  }, {} as Record<string, number>)
-
-  // Sort plans for consistent display (optional: predefined order or alphabetical)
-  const sortedPlans = Object.keys(planCounts).sort()
+    const planMembers = membersByPlan.get(plan)
+    if (planMembers) {
+      planMembers.push(member)
+    } else {
+      membersByPlan.set(plan, [member])
+    }
+  }
+  const sortedPlans = Array.from(membersByPlan.keys()).sort()
+  const selectedPlanMembers = selectedPlan === null ? undefined : membersByPlan.get(selectedPlan)
 
   return (
     <div className="min-h-screen bg-surface-base pt-4 pb-12">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
         {/* Stats Cards */}
-        <div className="grid grid-cols-1 md:grid-cols-4 gap-4 mb-8">
+        <div className="grid grid-cols-1 md:grid-cols-4 gap-4 mb-8 items-start">
           <div className="bg-surface-raised rounded-2xl p-6 shadow-sm border border-border-subtle">
             <div className="flex items-center justify-between gap-4">
               <div>
@@ -229,17 +242,54 @@ function MembersPageContent() {
               </Link>
             </div>
           </div>
-          <div className="md:col-span-3 bg-surface-raised rounded-2xl p-6 shadow-sm border border-border-subtle">
-            <div className="text-xs font-normal text-text-muted uppercase tracking-widest mb-4">プラン別内訳</div>
+          <section aria-labelledby="member-plans-title" className="min-w-0 md:col-span-3 bg-surface-raised rounded-2xl p-6 shadow-sm border border-border-subtle">
+            <h2 id="member-plans-title" className="text-xs font-normal text-text-muted uppercase tracking-widest mb-4">プラン別内訳</h2>
             <div className="flex flex-wrap gap-2">
               {sortedPlans.map(plan => (
-                <div key={plan} className="bg-surface-base rounded-lg px-3 py-1.5 border border-border-subtle flex items-center gap-2">
-                  <span className="text-xs font-normal text-text-secondary">{plan}</span>
-                  <span className="text-sm font-normal text-text-primary tabular-nums">{planCounts[plan]}</span>
-                </div>
+                <button
+                  key={plan}
+                  type="button"
+                  aria-expanded={selectedPlan === plan}
+                  aria-controls="member-plan-detail"
+                  onClick={() => setSelectedPlan(current => current === plan ? null : plan)}
+                  className="flex min-h-11 min-w-0 max-w-full items-center gap-2 rounded-lg border border-border-subtle bg-surface-base px-3 py-2 text-left transition-colors hover:bg-surface-overlay focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand-500 aria-expanded:border-brand-500 aria-expanded:bg-brand-500/10"
+                >
+                  <span className="min-w-0 break-words text-xs text-text-secondary">{plan}</span>
+                  <span className="shrink-0 text-sm text-text-primary tabular-nums">{membersByPlan.get(plan)?.length}名</span>
+                  <Icon name={selectedPlan === plan ? 'chevronUp' : 'chevronDown'} size={14} className="shrink-0 text-text-muted" />
+                </button>
               ))}
             </div>
-          </div>
+            <section
+              id="member-plan-detail"
+              aria-labelledby="member-plan-detail-title"
+              hidden={!selectedPlanMembers}
+              className="mt-4 rounded-xl border border-border-subtle bg-surface-base"
+            >
+              {selectedPlanMembers && (
+                <>
+                  <h3 id="member-plan-detail-title" className="flex items-baseline justify-between gap-3 break-words border-b border-border-subtle px-3 py-2.5 text-sm text-text-primary">
+                    <span className="min-w-0">{selectedPlan}</span>
+                    <span className="shrink-0 text-xs text-text-secondary tabular-nums">{selectedPlanMembers.length}名</span>
+                  </h3>
+                  <ul className="divide-y divide-border-subtle">
+                    {selectedPlanMembers.map(member => (
+                      <li key={member.id}>
+                        <Link
+                          href={`/admin/members/${member.id}?name=${encodeURIComponent('会員')}`}
+                          prefetch={false}
+                          className="flex min-h-11 items-center justify-between gap-3 px-3 py-2 text-sm text-text-primary transition-colors hover:bg-brand-500/10 focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-brand-500"
+                        >
+                          <span className="min-w-0 break-words">{member.full_name}</span>
+                          <Icon name="chevronRight" size={16} className="shrink-0 text-text-muted" />
+                        </Link>
+                      </li>
+                    ))}
+                  </ul>
+                </>
+              )}
+            </section>
+          </section>
         </div>
 
         {/* Toolbar */}
