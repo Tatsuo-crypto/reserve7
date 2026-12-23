@@ -31,6 +31,11 @@ async function main() {
     }
   }
   await db.exec(fs.readFileSync(path.join(__dirname, '../supabase/migrations/20261104_unify_member_contracts.sql'), 'utf8'))
+  // Warm the existing PL/pgSQL calls before replacing the RPC signature.
+  const triggerId = '00000000-0000-4000-8000-000000000003'
+  await db.query("INSERT INTO users(id,full_name,plan,monthly_fee,created_at) VALUES($1,'店舗移動テスト','月4回',26620,'2000-01-01T00:00:00Z')", [triggerId])
+  await db.query("UPDATE users SET store_id='00000000-0000-4000-8000-000000000098' WHERE id=$1",[triggerId])
+  await db.exec(fs.readFileSync(path.join(__dirname, '../supabase/migrations/20261222235303_add_contract_discount.sql'), 'utf8'))
   const overlaps = await db.query('SELECT count(*)::integer AS count FROM membership_history a JOIN membership_history b ON a.user_id=b.user_id AND a.id<b.id AND daterange(a.start_date,a.end_date,\'[]\') && daterange(b.start_date,b.end_date,\'[]\')')
   assert.equal(overlaps.rows[0].count, 0)
 
@@ -63,6 +68,43 @@ async function main() {
   await Promise.all([save('2027-02-01',null,'active','月2回',15400),save('2027-02-01',null,'active','月4回',26400)])
   assert.equal((await db.query("SELECT count(*)::int AS count FROM membership_history WHERE user_id=$1 AND start_date='2027-02-01'", [id])).rows[0].count,1)
   assert((await db.query('SELECT count(*)::int AS count FROM membership_change_log WHERE user_id=$1', [id])).rows[0].count > 0)
+
+  const discountId = '00000000-0000-4000-8000-000000000002'
+  await db.query('INSERT INTO users(id,full_name,plan,monthly_fee,created_at) VALUES($1,$2,$3,$4,$5)', [discountId,'割引テスト','月4回',26620,'2026-01-01T00:00:00Z'])
+  const saveDiscount = (start, end, fee, pricing, payment = null) => db.query('SELECT save_member_contract($1,$2,$3,$4,$5,$6,NULL,$7,$8,$9)', [discountId,start,end,'active','月4回',fee,'discount-test',payment,pricing])
+  const discountAt = async date => (await db.query('SELECT monthly_fee, base_monthly_fee, discount_percent::float8 AS discount_percent, store_id, notes FROM membership_history WHERE user_id=$1 AND start_date <= $2 AND (end_date IS NULL OR end_date >= $2)', [discountId,date])).rows[0]
+  assert.equal((await discountAt('2026-01-01')).discount_percent, null, 'Legacy custom fees must not imply a discount')
+  await saveDiscount('2026-02-01', null, 23958, {baseMonthlyFee:26620,discountPercent:10})
+  assert.equal((await discountAt('2026-03-01')).discount_percent,10, 'Discount facts continue beyond the edited month')
+  await db.query("UPDATE membership_history SET notes='既存の契約メモ' WHERE user_id=$1 AND start_date='2026-02-01'", [discountId])
+  await saveDiscount('2026-03-01','2026-03-31',25000,{})
+  assert.equal((await discountAt('2026-03-01')).discount_percent,null)
+  assert.equal((await discountAt('2026-04-01')).discount_percent,10, 'A one-month change must restore the previous discount afterwards')
+  assert.equal((await discountAt('2026-04-01')).notes,'既存の契約メモ')
+  assert.equal((await discountAt('2026-02-01')).discount_percent,10, 'Historical splitting must preserve the earlier discount')
+  // A scheduled change in pricing facts is a boundary even if the final fee is identical.
+  await saveDiscount('2027-05-01',null,23958,{baseMonthlyFee:299475,discountPercent:92})
+  await saveDiscount('2027-04-01',null,23958,{baseMonthlyFee:26620,discountPercent:10})
+  assert.equal((await discountAt('2027-05-01')).discount_percent,92)
+  const store = '00000000-0000-4000-8000-000000000099'
+  await db.query('SELECT save_member_contract($1,$2,NULL,$3,$4,$5,$6,$7,NULL)', [discountId,'2027-04-01','active','月4回',23958,store,'legacy-store-transfer'])
+  assert.equal((await discountAt('2027-04-01')).discount_percent,10, 'Old nine-argument calls retain an unchanged contract discount')
+  assert.equal((await discountAt('2027-04-01')).store_id,store)
+  await saveDiscount('2027-06-01',null,23958,{baseMonthlyFee:26620,discountPercent:10},{target_date:'2027-06-01',payment_date:'2027-06-03',memo:'入金済み'})
+  await saveDiscount('2027-06-01',null,21296,{baseMonthlyFee:26620,discountPercent:20},{target_date:'2027-06-01',payment_date:'2027-06-03',memo:'割引訂正'})
+  assert.equal((await db.query("SELECT amount FROM sales WHERE user_id=$1 AND target_date='2027-06-01'",[discountId])).rows[0].amount,23958, 'Discount corrections preserve received amounts')
+  const beforeDiscount = JSON.stringify((await db.query('SELECT * FROM membership_history WHERE user_id=$1 ORDER BY start_date',[discountId])).rows)
+  for (const pricing of [{baseMonthlyFee:26620,discountPercent:101},{baseMonthlyFee:26620,discountPercent:10.001},{baseMonthlyFee:26620.1,discountPercent:10},{baseMonthlyFee:26620},[]]) {
+    await assert.rejects(saveDiscount('2027-06-01',null,21296,pricing))
+  }
+  assert.equal(JSON.stringify((await db.query('SELECT * FROM membership_history WHERE user_id=$1 ORDER BY start_date',[discountId])).rows),beforeDiscount, 'Invalid pricing must roll back completely')
+  await saveDiscount('2027-07-01',null,26620,{})
+  assert.equal((await discountAt('2027-07-01')).discount_percent,null, 'An explicit empty object clears the discount')
+  await db.query("SELECT save_member_contract($1,(now() AT TIME ZONE 'Asia/Tokyo')::date,NULL,'active','月4回',23958,NULL,'trigger-test',NULL,$2)", [triggerId,{baseMonthlyFee:26620,discountPercent:10}])
+  await db.query('UPDATE users SET store_id=$2 WHERE id=$1',[triggerId,store])
+  const moved = (await db.query("SELECT base_monthly_fee,discount_percent::float8 AS discount_percent,store_id FROM membership_history WHERE user_id=$1 AND start_date=(now() AT TIME ZONE 'Asia/Tokyo')::date",[triggerId])).rows[0]
+  assert.deepEqual(moved,{base_monthly_fee:26620,discount_percent:10,store_id:store}, 'The existing eight-argument store-transfer trigger must retain pricing')
+  console.log('PASS: explicit discounts, custom fees, continuation, historical split, future pricing boundaries, legacy store transfers, received payments, validation and rollback')
   console.log('PASS: legacy normalization, registration, suspension, return, historical correction, payment preservation, rollback, overlap prevention, direct-write guard, concurrent saves and audit trail')
   await db.close()
 }

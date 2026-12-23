@@ -3,6 +3,7 @@ import { supabaseAdmin } from '@/lib/supabase'
 import { getAuthenticatedUser, createErrorResponse, createSuccessResponse } from '@/lib/api-utils'
 import { addMonths, format, parseISO } from 'date-fns'
 import { contractAtDate, japanDate, monthlyContract } from '@/lib/membership-ledger'
+import { recordedMonthlyPricing } from '@/lib/monthly-membership'
 
 export const dynamic = 'force-dynamic'
 
@@ -44,11 +45,12 @@ export async function GET(request: NextRequest, { params }: { params: { id: stri
         membershipStatus: contract.status,
         memo: payment?.memo || null,
         needsReview: contract.needsReview,
+        pricing: contract.billable ? recordedMonthlyPricing(contract.row) : null,
       })
     }
 
     return createSuccessResponse({
-      member: { id: member.id, fullName: member.full_name, email: member.email, plan: current.plan, monthlyFee: current.monthly_fee, status: current.status },
+      member: { id: member.id, fullName: member.full_name, email: member.email, plan: current.plan, monthlyFee: current.monthly_fee, status: current.status, pricing: current.status === 'active' ? recordedMonthlyPricing(current.contract) : null },
       payments: timeline.reverse(),
     })
   } catch (error) {

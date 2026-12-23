@@ -1,5 +1,6 @@
 import { test, expect, type Page } from '@playwright/test'
-import { monthlyPlanChangeSchema } from '../../src/lib/monthly-membership'
+import { discountedMonthlyFee, monthlyPlanChangeSchema, recordedMonthlyPricing } from '../../src/lib/monthly-membership'
+import { monthlyContract } from '../../src/lib/membership-ledger'
 import { applyCurrentMembership } from '../../src/lib/membership-utils'
 
 test.use({ timezoneId: 'Asia/Tokyo', serviceWorkers: 'block' })
@@ -27,6 +28,22 @@ test('future changes do not replace the currently effective contract', () => {
   ]
   expect(applyCurrentMembership(member, histories, '2026-11-04')).toEqual(member)
   expect(applyCurrentMembership(member, histories, '2026-12-01')).toMatchObject({ plan: '月2回', monthly_fee: 15400 })
+})
+
+test('explicit discount facts are validated and read from the billed contract, without inferring a rate', () => {
+  const pricing = { baseMonthlyFee: 26620, discountPercent: 10 }
+  expect(discountedMonthlyFee(pricing)).toBe(23958)
+  expect(discountedMonthlyFee({ baseMonthlyFee: 12345, discountPercent: 12.34 })).toBe(10821)
+  expect(monthlyPlanChangeSchema.safeParse({ ...baseChange, monthlyFee: 23958, pricing }).success).toBe(true)
+  for (const invalid of [{ ...pricing, discountPercent: 0 }, { ...pricing, discountPercent: 100.01 }, { ...pricing, discountPercent: 10.001 }, { ...pricing, baseMonthlyFee: 0 }, { ...pricing, baseMonthlyFee: 26620.1 }]) {
+    expect(monthlyPlanChangeSchema.safeParse({ ...baseChange, monthlyFee: 23958, pricing: invalid }).success).toBe(false)
+  }
+  expect(monthlyPlanChangeSchema.safeParse({ ...baseChange, monthlyFee: 25000, pricing }).success).toBe(false)
+  expect(recordedMonthlyPricing({ monthly_fee: 25000 })).toBeNull()
+  const row = { status: 'active', plan: '月4回', monthly_fee: 23958, base_monthly_fee: 26620, discount_percent: 10, start_date: '2026-10-01', end_date: null }
+  const nextMonth = monthlyContract({}, [row], '2026-11')
+  expect(recordedMonthlyPricing(nextMonth.row)).toEqual(pricing)
+  expect(recordedMonthlyPricing({ ...row, monthly_fee: 25000 })).toBeNull()
 })
 
 async function contractFixture(page: Page) {
@@ -72,6 +89,51 @@ test('returning members are directed to their existing contract before duplicate
 })
 
 for (const width of [320, 1280]) {
+  test(`monthly discounts can be saved and reopened without changing legacy custom fees at ${width}px`, async ({ page }, testInfo) => {
+    await page.setViewportSize({ width, height: 900 })
+    const writes = await contractFixture(page)
+    let stored: any = null
+    await page.route('**/api/admin/members/contract-preview/payments', async route => {
+      await route.fulfill({ json: { data: { payments: [{ month: '2026-11', plan: '月4回', expectedAmount: stored?.monthlyFee ?? 26620, actualAmount: 26620, status: 'paid', paymentDate: '2026-11-03', membershipStatus: 'active', memo: '既存の入金メモ', pricing: stored?.pricing ?? null }] } } })
+    })
+    await page.route('**/api/admin/members/contract-preview/monthly-plan', async route => {
+      stored = route.request().postDataJSON()
+      writes.push(stored)
+      await route.fulfill({ json: { data: { success: true } } })
+    })
+    await page.goto('/admin/members/contract-preview/history')
+    await expect(page.getByText('月4回・10%引き', { exact: true })).toHaveCount(0)
+    await page.getByRole('button', { name: '編集', exact: true }).click()
+    const dialog = page.getByRole('dialog')
+    await expect(dialog.getByLabel('月額費用', { exact: true })).toHaveValue('26620')
+    await expect(dialog.getByLabel('割引を設定')).not.toBeChecked()
+    await dialog.getByLabel('割引を設定').check()
+    await expect(dialog.getByLabel('割引前の月額（円）')).toHaveValue('')
+    await dialog.getByLabel('割引率（%）').fill('10')
+    await expect(dialog.getByLabel('月額費用', { exact: true })).toHaveValue('26620')
+    await dialog.getByRole('button', { name: '保存', exact: true }).click()
+    await expect(dialog.getByRole('alert')).toContainText('割引前の月額')
+    expect(writes).toHaveLength(0)
+    await dialog.getByLabel('割引前の月額（円）').fill('26620')
+    await expect(dialog.getByLabel('月額費用', { exact: true })).toHaveValue('23958')
+    await dialog.screenshot({ path: testInfo.outputPath(`monthly-discount-form-${width}.png`) })
+    await dialog.getByRole('button', { name: '保存', exact: true }).click()
+    await expect(dialog).toHaveCount(0)
+    expect(writes[0]).toMatchObject({ monthlyFee: 23958, pricing: { baseMonthlyFee: 26620, discountPercent: 10 }, applyScope: 'continuing', memo: '既存の入金メモ', paymentDate: '2026-11-03' })
+    await expect(page.getByText('月4回・10%引き', { exact: true })).toBeVisible()
+    await expect(page.getByText('入金済み ¥26,620', { exact: true })).toBeVisible()
+    await page.screenshot({ path: testInfo.outputPath(`monthly-discount-history-${width}.png`), fullPage: true })
+    await page.getByRole('button', { name: '編集', exact: true }).click()
+    await expect(dialog.getByLabel('割引率（%）')).toHaveValue('10')
+    await expect(dialog.getByLabel('割引前の月額（円）')).toHaveValue('26620')
+    await dialog.getByLabel('割引を設定').uncheck()
+    await expect(dialog.getByLabel('月額費用', { exact: true })).toHaveValue('26620')
+    await dialog.getByRole('button', { name: '保存', exact: true }).click()
+    await expect(dialog).toHaveCount(0)
+    expect(writes[1]).toMatchObject({ monthlyFee: 26620, pricing: null })
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBeTruthy()
+  })
+
   test(`contract editing requires an explicit fee and records the selected scope at ${width}px`, async ({ page }, testInfo) => {
     await page.setViewportSize({ width, height: 900 })
     const writes = await contractFixture(page)
