@@ -5,7 +5,7 @@ import { useSession } from 'next-auth/react'
 import { useRouter } from 'next/navigation'
 import { format, addMonths, startOfMonth, parseISO } from 'date-fns'
 import { PLAN_LIST, PLAN_FEES } from '@/lib/constants'
-import { monthlyPlanChangeSchema } from '@/lib/monthly-membership'
+import { discountedMonthlyFee, monthlyPlanChangeSchema, monthlyPlanPricingSchema, type MonthlyPlanPricing } from '@/lib/monthly-membership'
 import Icon from '@/components/ui/icons'
 import Button from '@/components/ui/Button'
 
@@ -20,6 +20,7 @@ interface PaymentItem {
   membershipStatus: string
   memo?: string
   needsReview?: boolean
+  pricing?: MonthlyPlanPricing | null
 }
 
 interface MemberDetail {
@@ -29,6 +30,7 @@ interface MemberDetail {
   plan?: string
   status?: string
   monthlyFee?: number | null
+  pricing?: MonthlyPlanPricing | null
 }
 
 export default function MemberHistoryPage({ params }: { params: { id: string } }) {
@@ -53,6 +55,23 @@ export default function MemberHistoryPage({ params }: { params: { id: string } }
   const [saving, setSaving] = useState(false)
   const [applyScope, setApplyScope] = useState<'month' | 'continuing'>('continuing')
   const [formError, setFormError] = useState('')
+  const [discountEnabled, setDiscountEnabled] = useState(false)
+  const [discountBase, setDiscountBase] = useState('')
+  const [discountPercent, setDiscountPercent] = useState('')
+
+  const setDiscountForm = (pricing: MonthlyPlanPricing | null | undefined) => {
+    setDiscountEnabled(Boolean(pricing))
+    setDiscountBase(pricing ? String(pricing.baseMonthlyFee) : '')
+    setDiscountPercent(pricing ? String(pricing.discountPercent) : '')
+  }
+
+  const updateDiscount = (base: string, percent: string) => {
+    setFormError('')
+    setDiscountBase(base)
+    setDiscountPercent(percent)
+    const pricing = monthlyPlanPricingSchema.safeParse({ baseMonthlyFee: Number(base), discountPercent: Number(percent) })
+    if (pricing.success) setEditForm(current => ({ ...current, monthlyFee: String(discountedMonthlyFee(pricing.data)) }))
+  }
 
   const fetchPayments = async () => {
     try {
@@ -112,6 +131,7 @@ export default function MemberHistoryPage({ params }: { params: { id: string } }
     setFormError('')
     const currentMonth = new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Tokyo' }).slice(0, 7)
     setApplyScope(item.month < currentMonth ? 'month' : 'continuing')
+    setDiscountForm(item.pricing)
     
     let initialPlan = item.plan || ''
     if (item.membershipStatus === 'suspended') {
@@ -151,10 +171,11 @@ export default function MemberHistoryPage({ params }: { params: { id: string } }
         status: newStatus,
         applyScope,
         paymentDate: editForm.paymentDate || null,
-        memo: editForm.memo || null
+        memo: editForm.memo || null,
+        pricing: discountEnabled ? { baseMonthlyFee: Number(discountBase), discountPercent: Number(discountPercent) } : null
     })
     if (!parsed.success) {
-      setFormError('プランを選択し、月額費用を0以上の整数で入力してください。')
+      setFormError(discountEnabled ? '割引前の月額を1円以上、割引率を0より大きく100%以下（小数点以下2桁まで）で入力してください。' : 'プランを選択し、月額費用を0以上の整数で入力してください。')
       return
     }
     setSaving(true)
@@ -197,10 +218,12 @@ export default function MemberHistoryPage({ params }: { params: { id: string } }
       status: 'future',
       paymentDate: null,
       targetDate: null,
-      membershipStatus: 'active'
+      membershipStatus: 'active',
+      pricing: member?.status === 'active' ? member.pricing : null
     }
 
     setEditingItem(newItem)
+    setDiscountForm(newItem.pricing)
     setEditForm({
       plan: newItem.plan,
       monthlyFee: newItem.expectedAmount === null ? '' : String(newItem.expectedAmount),
@@ -267,14 +290,14 @@ export default function MemberHistoryPage({ params }: { params: { id: string } }
               </div>
             ) : (
               <div className="overflow-x-auto">
-                <table className="min-w-full divide-y divide-border-subtle">
+                <table className="w-full table-fixed sm:table-auto divide-y divide-border-subtle">
                   <thead className="bg-surface-base/50">
                     <tr>
-                      <th className="px-3 sm:px-8 py-4 text-left text-xs font-normal text-text-muted uppercase tracking-widest">対象月</th>
-                      <th className="px-3 sm:px-4 py-4 text-left text-xs font-normal text-text-muted uppercase tracking-widest">プラン</th>
-                      <th className="px-3 sm:px-4 py-4 text-left text-xs font-normal text-text-muted uppercase tracking-widest">予定金額</th>
+                      <th className="w-[26%] sm:w-auto px-1 sm:px-8 py-4 text-left text-xs font-normal text-text-muted uppercase tracking-widest">対象月</th>
+                      <th className="w-[28%] sm:w-auto px-1 sm:px-4 py-4 text-left text-xs font-normal text-text-muted uppercase tracking-widest">プラン</th>
+                      <th className="w-[26%] sm:w-auto px-1 sm:px-4 py-4 text-left text-xs font-normal text-text-muted uppercase tracking-widest">予定金額</th>
                       <th className="hidden lg:table-cell px-8 py-4 text-left text-xs font-normal text-text-muted uppercase tracking-widest">メモ</th>
-                      <th className="px-3 sm:px-8 py-4 text-right text-xs font-normal text-text-muted uppercase tracking-widest">操作</th>
+                      <th className="w-[20%] sm:w-auto px-1 sm:px-8 py-4 text-right text-xs font-normal text-text-muted uppercase tracking-widest">操作</th>
                     </tr>
                   </thead>
                   <tbody className="bg-surface-raised divide-y divide-border-subtle">
@@ -286,10 +309,10 @@ export default function MemberHistoryPage({ params }: { params: { id: string } }
                           key={`${p.month}-${idx}`}
                           className={`group transition-colors ${isFutureMonth ? 'bg-brand-500/10 hover:bg-brand-500/15' : 'hover:bg-surface-base/50'}`}
                         >
-                          <td className="px-3 sm:px-8 py-4">
+                          <td className="px-1 sm:px-8 py-4">
                             <div className="flex flex-col sm:flex-row sm:items-center gap-1 sm:gap-2">
-                              <span className="text-sm font-normal text-text-primary tabular-nums whitespace-nowrap">
-                                {formatMonth(p.month)}
+                              <span className="text-sm font-normal text-text-primary tabular-nums">
+                                <span className="block sm:inline">{p.month.slice(0, 4)}年</span>{parseInt(p.month.slice(5))}月
                               </span>
                               <div className="flex gap-1">
                                 {isFutureMonth && (
@@ -301,12 +324,12 @@ export default function MemberHistoryPage({ params }: { params: { id: string } }
                               </div>
                             </div>
                           </td>
-                          <td className="px-3 sm:px-4 py-4">
+                          <td className="px-1 sm:px-4 py-4">
                             <div className="break-words text-sm font-normal text-text-secondary" title={p.plan || ''}>
-                              {p.plan || <span className="text-text-muted font-normal italic">未設定</span>}
+                              {p.plan ? <>{p.plan}{p.pricing && <span className="block sm:inline text-xs sm:text-sm whitespace-nowrap">・{p.pricing.discountPercent}%引き</span>}</> : <span className="text-text-muted font-normal italic">未設定</span>}
                             </div>
                           </td>
-                          <td className="px-3 sm:px-4 py-4">
+                          <td className="px-1 sm:px-4 py-4">
                             <span className="text-sm font-normal text-text-primary tabular-nums whitespace-nowrap">
                               {p.expectedAmount === null ? '料金未設定' : `¥${p.expectedAmount.toLocaleString()}`}
                             </span>
@@ -317,12 +340,12 @@ export default function MemberHistoryPage({ params }: { params: { id: string } }
                               {p.memo || '-'}
                             </span>
                           </td>
-                          <td className="px-3 sm:px-8 py-4 text-right">
+                          <td className="px-1 sm:px-8 py-4 text-right">
                             <Button
                               type="button"
                               variant="secondary"
                               size="sm"
-                              className={`text-xs font-normal uppercase tracking-widest px-3 py-2 rounded-2xl border transition-all ${
+                              className={`text-xs font-normal uppercase tracking-widest px-2 sm:px-3 py-2 rounded-2xl border transition-all ${
                                 isFutureMonth 
                                   ? 'bg-brand-500/15 text-brand-600 border-brand-500/20 hover:bg-brand-500/25'
                                   : 'bg-surface-raised text-brand-600 border-border-subtle hover:border-brand-500/30 hover:bg-brand-500/15'
@@ -375,6 +398,7 @@ export default function MemberHistoryPage({ params }: { params: { id: string } }
                     onChange={(e) => {
                       setFormError('')
                       const newPlan = e.target.value
+                      if (newPlan === editForm.plan) return
                       let newFee = editForm.monthlyFee
                       
                       if (newPlan === '休会' || newPlan === '退会') {
@@ -384,6 +408,7 @@ export default function MemberHistoryPage({ params }: { params: { id: string } }
                       }
                       
                       setEditForm({ ...editForm, plan: newPlan, monthlyFee: newFee })
+                      setDiscountForm(null)
                     }}
                   >
                     <option value="">プランなし</option>
@@ -404,6 +429,7 @@ export default function MemberHistoryPage({ params }: { params: { id: string } }
                     inputMode="numeric"
                     className="w-full border rounded-lg px-3 py-2 text-sm"
                     value={editForm.monthlyFee}
+                    readOnly={discountEnabled}
                     onChange={(e) => {
                       setFormError('')
                       const v = e.target.value.replace(/[^0-9]/g, '')
@@ -412,6 +438,35 @@ export default function MemberHistoryPage({ params }: { params: { id: string } }
                     placeholder="例: 13200"
                   />
                 </div>
+
+                {!['休会', '退会'].includes(editForm.plan) && (
+                  <div className="rounded-lg border border-border-subtle p-3 space-y-3">
+                    <label className="flex items-center gap-2 text-sm text-text-secondary">
+                      <input type="checkbox" checked={discountEnabled} onChange={event => {
+                        setFormError('')
+                        setDiscountEnabled(event.target.checked)
+                        if (event.target.checked) {
+                          setDiscountBase('')
+                          setDiscountPercent('')
+                        } else if (discountBase) {
+                          setEditForm({ ...editForm, monthlyFee: discountBase })
+                        }
+                      }} />
+                      割引を設定
+                    </label>
+                    {discountEnabled && <>
+                      <div>
+                        <label htmlFor="monthly-plan-base-fee" className="block text-sm text-text-secondary mb-1">割引前の月額（円）</label>
+                        <input id="monthly-plan-base-fee" type="text" inputMode="numeric" className="w-full border rounded-lg px-3 py-2 text-sm" value={discountBase} onChange={event => updateDiscount(event.target.value.replace(/[^0-9]/g, ''), discountPercent)} />
+                      </div>
+                      <div>
+                        <label htmlFor="monthly-plan-discount" className="block text-sm text-text-secondary mb-1">割引率（%）</label>
+                        <input id="monthly-plan-discount" type="number" min="0.01" max="100" step="0.01" inputMode="decimal" className="w-full border rounded-lg px-3 py-2 text-sm" value={discountPercent} onChange={event => updateDiscount(discountBase, event.target.value)} placeholder="例: 10" />
+                      </div>
+                      <p className="text-xs text-text-muted">月額費用は割引後の金額です。1円未満は切り捨てます。</p>
+                    </>}
+                  </div>
+                )}
 
                 {editingItem.status !== 'future' && (
                   <div>

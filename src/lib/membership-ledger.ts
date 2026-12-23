@@ -8,6 +8,8 @@ export type ContractPeriod = {
   end_date: string | null
   plan?: string | null
   monthly_fee?: number | null
+  base_monthly_fee?: number | null
+  discount_percent?: number | null
   store_id?: string | null
   created_at?: string
 }

@@ -25,6 +25,7 @@ export async function POST(request: NextRequest, { params }: { params: { id: str
       p_store_id: null,
       p_actor: user.email,
       p_payment: { target_date: start, payment_date: change.paymentDate || null, memo: change.memo || null },
+      ...(change.pricing !== undefined ? { p_pricing: change.pricing || {} } : {}),
     })
     if (error) throw error
     return createSuccessResponse({ success: true, ...data })
