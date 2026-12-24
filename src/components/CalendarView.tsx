@@ -9,10 +9,11 @@ import Button from '@/components/ui/Button'
 import { getReservationStore, RESERVATION_STORES } from '@/lib/reservation-store'
 import { reservationChipClass, RESERVATION_LEGEND_ORDER, RESERVATION_LEGEND_CLASSES, RESERVATION_LEGEND_LABELS } from '@/lib/reservation-colors'
 import { calendarLabelLayout, CALENDAR_LABEL_FONT_SIZE, CALENDAR_LABEL_MIN_HEIGHT, type CalendarLabelLayout } from '@/lib/calendar-label-layout'
+import { calendarDayHeight, calendarWeekHeights, calendarVisibleBookings } from '@/lib/calendar-month-height'
 
-// Five bookings remain visible even on short screens; additional bookings open in the day view.
+// Show up to five bookings without stretching the month beyond the viewport.
 const CELL_PADDING_Y = 4   // p-[2px] の上下
-const DAY_NUMBER_H = 18    // 日付の数字 h-4(16px) + mb-0.5(2px)
+const DAY_NUMBER_H = 16
 const CHIP_H = CALENDAR_LABEL_MIN_HEIGHT
 const CHIP_GAP = 1
 const MAX_VISIBLE_CHIPS = 5
@@ -173,10 +174,11 @@ export default function CalendarView({ onViewModeChange, onBackToMonth, trainerT
   const [reservationError, setReservationError] = useState<string | null>(null)
   const { count: storeChangeCount, currentStoreId } = useStoreChange()
   const effectiveStoreId = personalTrainerId ? `mine:${personalTrainerId}` : trainerToken ? (calendarStoreId || 'default') : currentStoreId
-  // Fill the available height without shrinking the five visible booking rows.
+  // Allocate the viewport to the whole month, not the busiest day repeated for every week.
   const gridRef = useRef<HTMLDivElement>(null)
   const legendRef = useRef<HTMLDivElement>(null)
   const [gridHeight, setGridHeight] = useState<number | null>(null)
+  const [rowHeights, setRowHeights] = useState<number[] | null>(null)
   const [labelLayouts, setLabelLayouts] = useState<Record<string, CalendarLabelLayout>>({})
   const [minimumRowHeight, setMinimumRowHeight] = useState(rowHeightForChips(MAX_VISIBLE_CHIPS) + CHIP_GAP + OVERFLOW_LABEL_H)
 
@@ -479,27 +481,28 @@ export default function CalendarView({ onViewModeChange, onBackToMonth, trainerT
         }
       }
       setLabelLayouts(layouts)
-      let minimumHeight = rowHeightForChips(1)
-      for (const heights of Array.from(heightsByDate.values())) {
-        const visible = heights.slice(0, MAX_VISIBLE_CHIPS)
-        minimumHeight = Math.max(minimumHeight, CELL_PADDING_Y + DAY_NUMBER_H
-          + visible.reduce((sum, height) => sum + height, 0) + (visible.length - 1) * CHIP_GAP
-          + (heights.length > MAX_VISIBLE_CHIPS ? CHIP_GAP + OVERFLOW_LABEL_H : 0))
+      const minimums = Array.from({ length: gridRowCount }, () => rowHeightForChips(1))
+      const monthKey = `${currentDate.getFullYear()}-${String(currentDate.getMonth() + 1).padStart(2, '0')}`
+      for (const [date, heights] of Array.from(heightsByDate.entries())) {
+        if (!date.startsWith(monthKey)) continue
+        const week = Math.floor((getFirstDayOfMonth(currentDate) + Number(date.slice(8)) - 1) / 7)
+        if (week >= 0 && week < minimums.length) minimums[week] = Math.max(minimums[week], calendarDayHeight(heights))
       }
-      setMinimumRowHeight(minimumHeight)
 
+      const viewportHeight = window.visualViewport?.height ?? window.innerHeight
       const gridTop = grid.getBoundingClientRect().top + window.scrollY
       const nav = document.querySelector('[data-bottom-nav]')
-      const navH = nav ? window.innerHeight - nav.getBoundingClientRect().top : 0
+      const navH = nav ? Math.max(0, viewportHeight - nav.getBoundingClientRect().top) : 0
       const legendH = legendRef.current?.getBoundingClientRect().height ?? 0
       const legendGap = legendRef.current
         ? legendRef.current.getBoundingClientRect().top - grid.getBoundingClientRect().bottom
         : 0
 
-      const available = window.innerHeight - gridTop - legendGap - legendH - navH - BREATHING
-      const height = Math.max(gridRowCount * minimumHeight, available)
-
-      setGridHeight(height)
+      const available = viewportHeight - gridTop - legendGap - legendH - navH - BREATHING
+      const sizes = calendarWeekHeights(minimums, available)
+      setMinimumRowHeight(Math.min(...sizes))
+      setRowHeights(sizes)
+      setGridHeight(sizes.reduce((sum, height) => sum + height, 0))
     }
 
     measure()
@@ -514,6 +517,7 @@ export default function CalendarView({ onViewModeChange, onBackToMonth, trainerT
     if (nav) observer.observe(nav)
     window.addEventListener('resize', measure)
     window.addEventListener('orientationchange', measure)
+    window.visualViewport?.addEventListener('resize', measure)
     const afterAnimation = (event: AnimationEvent) => {
       if (event.target instanceof HTMLElement && event.target.contains(gridRef.current)) measure()
     }
@@ -523,9 +527,10 @@ export default function CalendarView({ onViewModeChange, onBackToMonth, trainerT
       observer.disconnect()
       window.removeEventListener('resize', measure)
       window.removeEventListener('orientationchange', measure)
+      window.visualViewport?.removeEventListener('resize', measure)
       document.removeEventListener('animationend', afterAnimation)
     }
-  }, [events, formatReservationTitle, gridRowCount, viewMode, loading])
+  }, [events, formatReservationTitle, gridRowCount, viewMode, loading, currentDate, getFirstDayOfMonth])
 
   const eventsByDate = useMemo(() => {
     const grouped = new Map<string, CalendarEvent[]>()
@@ -608,8 +613,12 @@ export default function CalendarView({ onViewModeChange, onBackToMonth, trainerT
       const today = new Date()
       const todayStr = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`
       const isToday = dateStr === todayStr
-      const visibleEvents = dayEvents.slice(0, MAX_VISIBLE_CHIPS)
-      const hiddenEventCount = Math.max(0, dayEvents.length - MAX_VISIBLE_CHIPS)
+      const week = Math.floor((firstDay + day - 1) / 7)
+      const capacity = rowHeights?.length === gridRowCount
+        ? calendarVisibleBookings(dayEvents.map(event => labelLayouts[event.id]?.height ?? CHIP_H), rowHeights[week])
+        : MAX_VISIBLE_CHIPS
+      const visibleEvents = dayEvents.slice(0, capacity)
+      const hiddenEventCount = dayEvents.length - visibleEvents.length
 
       days.push(
         <div
@@ -618,7 +627,7 @@ export default function CalendarView({ onViewModeChange, onBackToMonth, trainerT
           className={`min-h-0 py-[2px] overflow-hidden cursor-pointer flex flex-col bg-surface-raised hover:bg-surface-base ${cellBorder}`}
           onClick={() => handleDateClick(dateStr)}
         >
-          <div className="h-4 px-[2px] text-cell font-normal mb-0.5 flex-shrink-0 flex justify-start">
+          <div className="h-4 px-[2px] text-cell font-normal flex-shrink-0 flex justify-start">
             {isToday ? (
               <div className="w-4 h-4 bg-brand-500 text-white rounded-full flex items-center justify-center text-cell font-normal">
                 {day}
@@ -784,13 +793,14 @@ export default function CalendarView({ onViewModeChange, onBackToMonth, trainerT
               {/* Calendar grid: 高さは実測(BF-1)。上端・左端の罫線はここで引く。 */}
               <div
                 ref={gridRef}
+                data-calendar-grid
                 className="grid grid-cols-7 gap-0 border-t border-l border-border-subtle"
                 style={{
                   // minHeightは実測前の初回描画用。これが無いと行が中身の高さまで潰れ、
                   // 計測後に一瞬で伸びるちらつきになる。
                   minHeight: gridRowCount * minimumRowHeight,
                   height: gridHeight ?? undefined,
-                  gridTemplateRows: `repeat(${gridRowCount}, minmax(0, 1fr))`,
+                  gridTemplateRows: rowHeights?.length === gridRowCount ? rowHeights.map(height => `${height}px`).join(' ') : `repeat(${gridRowCount}, minmax(0, 1fr))`,
                 }}
               >
                 {renderCalendarDays()}
