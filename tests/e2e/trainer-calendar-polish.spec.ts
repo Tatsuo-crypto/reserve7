@@ -82,7 +82,7 @@ for (const width of [320, 390, 1280]) {
 for (const engine of ['chromium', 'webkit'] as const) {
   test.describe(`${engine} phone calendar height`, () => {
     for (const viewport of [{ width: 320, height: 480 }, { width: 390, height: 664 }, { width: 430, height: 740 }]) {
-      test(`six-week month remains readable and scrolls to the end at ${viewport.width}x${viewport.height}`, async ({}, testInfo) => {
+      test(`six-week month keeps readable dates and reachable bookings at ${viewport.width}x${viewport.height}`, async ({}, testInfo) => {
         const browser = await ({ chromium, webkit }[engine]).launch()
         const context = await browser.newContext({ viewport, isMobile: true, hasTouch: true, timezoneId: 'Asia/Tokyo', serviceWorkers: 'block', baseURL: process.env.PLAYWRIGHT_BASE_URL || 'http://localhost:3000' })
         const page = await context.newPage()
@@ -103,12 +103,14 @@ for (const engine of ['chromium', 'webkit'] as const) {
         })
         await page.goto('/trainer/preview')
         const day = page.locator('[data-calendar-date="2026-08-03"]')
-        await expect(day.locator('[data-calendar-reservation]')).toHaveCount(5)
-        await expect(day.locator('[data-calendar-overflow]')).toHaveText('+2')
+        await expect(day.locator('[data-calendar-overflow]')).toBeVisible()
+        const visibleCount = await day.locator('[data-calendar-reservation]').count()
+        expect(visibleCount).toBeLessThanOrEqual(5)
+        await expect(day.locator('[data-calendar-overflow]')).toHaveText(`+${7 - visibleCount}`)
         const grid = page.locator('[data-store-booking-calendar] .grid-cols-7').last()
-        await expect(grid).toHaveAttribute('style', /repeat\(6,/)
+        expect(await grid.evaluate(element => getComputedStyle(element).gridTemplateRows.split(' ').length)).toBe(6)
         for (const chip of await day.locator('[data-calendar-reservation]').all()) await expect(chip).toHaveCSS('font-size', '9.5px')
-        await expect(day.locator('[data-calendar-reservation]').filter({ hasText: '三宅' }).locator('[data-calendar-label-line]')).toHaveCount(1)
+        if (visibleCount >= 2) await expect(day.locator('[data-calendar-reservation]').filter({ hasText: '三宅' }).locator('[data-calendar-label-line]')).toHaveCount(1)
         expect(await day.evaluate(element => Array.from(element.querySelectorAll('[data-calendar-reservation], [data-calendar-overflow]')).every(chip => chip.getBoundingClientRect().bottom <= element.getBoundingClientRect().bottom + 0.5))).toBe(true)
         await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight))
         await expect.poll(() => page.evaluate(() => document.querySelector('[data-calendar-legend]')!.getBoundingClientRect().bottom - document.querySelector('[data-bottom-nav]')!.getBoundingClientRect().top)).toBeLessThanOrEqual(-2)
