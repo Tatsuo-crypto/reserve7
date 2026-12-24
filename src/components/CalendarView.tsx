@@ -513,8 +513,18 @@ export default function CalendarView({ onViewModeChange, onBackToMonth, trainerT
     })
     if (gridRef.current) observer.observe(gridRef.current)
     if (legendRef.current) observer.observe(legendRef.current)
-    const nav = document.querySelector('[data-bottom-nav]')
-    if (nav) observer.observe(nav)
+    let observedNav = document.querySelector('[data-bottom-nav]')
+    if (observedNav) observer.observe(observedNav)
+    // The shared navigation can mount after the calendar's first measurement.
+    const navigationObserver = new MutationObserver(() => {
+      const nextNav = document.querySelector('[data-bottom-nav]')
+      if (nextNav === observedNav) return
+      if (observedNav) observer.unobserve(observedNav)
+      observedNav = nextNav
+      if (observedNav) observer.observe(observedNav)
+      measure()
+    })
+    navigationObserver.observe(document.body, { childList: true, subtree: true })
     window.addEventListener('resize', measure)
     window.addEventListener('orientationchange', measure)
     window.visualViewport?.addEventListener('resize', measure)
@@ -525,6 +535,7 @@ export default function CalendarView({ onViewModeChange, onBackToMonth, trainerT
     return () => {
       cancelled = true
       observer.disconnect()
+      navigationObserver.disconnect()
       window.removeEventListener('resize', measure)
       window.removeEventListener('orientationchange', measure)
       window.visualViewport?.removeEventListener('resize', measure)
