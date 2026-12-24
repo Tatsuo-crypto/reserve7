@@ -14,7 +14,7 @@ test('busy weeks do not stretch empty weeks or lose overflow counts', () => {
   expect(calendarDayHeight([15, 15, 15, 15, 15, 15])).toBe(114)
 })
 
-for (const role of ['admin', 'trainer']) for (const viewport of [{ width: 320, height: 568 }, { width: 390, height: 664 }, { width: 390, height: 844 }]) {
+for (const role of ['admin', 'trainer']) for (const viewport of [{ width: 320, height: 568 }, { width: 375, height: 724 }, { width: 390, height: 664 }, { width: 390, height: 844 }]) {
   test(`six-week month fits without scrolling: ${role} ${viewport.width}x${viewport.height}`, async ({ page }, testInfo) => {
     await page.setViewportSize(viewport)
     await page.clock.install({ time: new Date('2026-08-01T08:00:00+09:00') })
@@ -43,6 +43,19 @@ for (const role of ['admin', 'trainer']) for (const viewport of [{ width: 320, h
     })).toBeLessThanOrEqual(-2)
     expect(await page.evaluate(() => scrollY)).toBe(0)
     expect(await page.locator('[data-calendar-grid]').evaluate(grid => grid.getBoundingClientRect().bottom)).toBeLessThan(viewport.height)
+    if (role === 'admin') {
+      const cancel = page.getByRole('link', { name: 'キャンセル済み', exact: true })
+      await expect(cancel).toHaveCount(1)
+      expect(await cancel.evaluate(link => link.getBoundingClientRect().top - document.querySelector('[data-calendar-legend]')!.getBoundingClientRect().bottom)).toBeGreaterThanOrEqual(0)
+      // Simulate the dock mounting after the first calendar measurement.
+      await page.evaluate(() => {
+        const nav = document.querySelector('[data-bottom-nav]')!
+        nav.remove()
+        requestAnimationFrame(() => requestAnimationFrame(() => document.body.appendChild(nav)))
+      })
+      await page.clock.runFor(100)
+      await expect.poll(() => page.evaluate(() => document.querySelector('[data-calendar-legend]')!.getBoundingClientRect().bottom - document.querySelector('[data-bottom-nav]')!.getBoundingClientRect().top)).toBeLessThanOrEqual(-2)
+    }
     for (const date of dates) {
       const day = page.locator(`[data-calendar-date="${date}"]`)
       const count = await day.locator('[data-calendar-reservation]').count()
