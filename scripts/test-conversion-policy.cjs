@@ -34,6 +34,12 @@ async function main() {
   for (const privateValue of ['会員', 'example.test', '"mail-a"']) assert.equal(JSON.stringify(data).includes(privateValue), false)
   assert.throws(() => mergeEmailApplicants([application('test-mail', 'テスト利用者', '2026-03-04')]))
   assert.equal(mergeEmailApplicants([...inputs, ...inputs]).length, 5)
+  const sales = application('sales-mail', '営業担当', '2026-01-01', { exclusion: { kind: 'sales' } })
+  assert.equal(mergeEmailApplicants([sales]).length, 0)
+  assert.equal(mergeEmailApplicants([sales, { ...sales, exclusion: undefined }]).length, 0)
+  assert.equal(mergeEmailApplicants([sales, application('real-mail', '営業担当', '2026-02-01')]).length, 1)
+  assert.throws(() => mergeEmailApplicants([sales, { ...sales, message_ids: ['sales-mail', 'real-mail'], exclusion: undefined }]))
+  assert.deepEqual(summarizeConversions(reconcileEmailApplicants([...inputs, sales], members, '2026-12-25')), all)
 
   const db = new PGlite()
   await db.exec(`CREATE ROLE anon; CREATE ROLE authenticated; CREATE ROLE service_role;
@@ -54,6 +60,6 @@ async function main() {
   await assert.rejects(db.query('SELECT marketing_email_conversion()'))
   await db.exec('RESET ROLE')
   await db.close()
-  console.log('marketing conversion: 20 assertions passed')
+  console.log('marketing conversion: 25 assertions passed')
 }
 main().catch(error => { console.error(error); process.exitCode = 1 })
