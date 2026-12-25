@@ -3,6 +3,7 @@ import { supabaseAdmin } from '@/lib/supabase'
 import { getAuthenticatedUser, createErrorResponse } from '@/lib/api-utils'
 import { addMonths, eachMonthOfInterval, format, parseISO, subMonths } from 'date-fns'
 import { contractAtDate, countsAsMember, japanDate, monthlyMovement, monthlySales } from '@/lib/membership-ledger'
+import { summarizeConversions } from '@/lib/marketing-conversion.cjs'
 
 export const dynamic = 'force-dynamic'
 
@@ -43,17 +44,18 @@ export async function GET(request: NextRequest) {
     const planCounts = new Map<string, number>()
     for (const member of currentMembers) planCounts.set(member.plan || '未設定', (planCounts.get(member.plan || '未設定') || 0) + 1)
     const contracts = monthlySales(history, members, currentMonth)
-    const [payments, trials] = await Promise.all([
+    const [payments, conversion] = await Promise.all([
       supabaseAdmin.from('sales').select('amount').eq('type', 'monthly_fee').eq('status', 'paid').not('payment_date', 'is', null).gte('target_date', `${currentMonth}-01`).lt('target_date', format(addMonths(currentStart, 1), 'yyyy-MM-dd')),
-      supabaseAdmin.from('reservations').select('id').ilike('title', '体験%').gte('start_time', subMonths(currentStart, 6).toISOString()),
+      supabaseAdmin.rpc('marketing_email_conversion'),
     ])
     if (payments.error) throw payments.error
-    if (trials.error) throw trials.error
+    const trialFrom = format(subMonths(parseISO(conversion.data?.through || japanDate()), 6), 'yyyy-MM-dd')
+    const trialSummary = !conversion.error && conversion.data?.through ? summarizeConversions({ ...conversion.data, rows: conversion.data.rows.filter((row: { date: string }) => row.date >= trialFrom) }) : null
     return NextResponse.json({
       generatedAt: new Date().toISOString(), stores: stores.data || [], monthly, currentMembers,
       planBreakdown: Array.from(planCounts, ([plan, count]) => ({ plan, count })),
       revenue: { activeMemberCount: currentMembers.length, activeMonthlyFeeSum: contracts.reduce((sum, row) => sum + (row.amount ?? 0), 0), salesTableThisMonth: (payments.data || []).reduce((sum, row) => sum + row.amount, 0), needsReviewCount: contracts.filter(row => row.needsReview).length },
-      trial: { periodMonths: 6, count: trials.data?.length || 0 },
+      trial: { periodMonths: 6, count: trialSummary?.applicants ?? null, enrolled: trialSummary?.enrolled ?? null, rate: trialSummary?.rate ?? null, through: conversion.data?.through || null },
     })
   } catch (error) {
     console.error('BusinessReport API error:', error)

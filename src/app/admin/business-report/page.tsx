@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react'
 import { useSession } from 'next-auth/react'
 import { useRouter } from 'next/navigation'
 import StatCard from '@/components/ui/StatCard'
+import Link from 'next/link'
 
 type MonthlyRow = {
   month: string
@@ -34,7 +35,10 @@ type BusinessReport = {
   }
   trial: {
     periodMonths: number
-    count: number
+    count: number | null
+    enrolled: number | null
+    rate: number | null
+    through: string | null
   }
 }
 
@@ -195,14 +199,16 @@ export default function BusinessReportPage() {
             </p>
           </section>
 
-          {/* 9. 体験予約数(42%の分母の目安) */}
+          {/* 9. Same email cohort as the marketing report. */}
           <section>
-            <h2 className="text-xl font-semibold text-text-primary">9. 体験予約数(直近{report.trial.periodMonths}ヶ月)</h2>
-            <div className="mt-3 grid grid-cols-2 gap-3 sm:max-w-xs">
-              <StatCard label="体験予約数" value={report.trial.count} unit="件" />
-            </div>
+            <div className="flex items-center justify-between gap-3"><h2 className="text-xl font-semibold text-text-primary">9. 体験申込・入会</h2><Link href="/admin/marketing" className="shrink-0 text-sm text-brand-600">詳細</Link></div>
+            <dl className="mt-3 grid grid-cols-3 divide-x divide-border-subtle border-y border-border-subtle py-3 text-center">
+              <div><dt className="text-xs text-text-secondary">体験申込</dt><dd className="mt-1 text-xl">{report.trial.count ?? '―'}<span className="ml-1 text-xs">人</span></dd></div>
+              <div><dt className="text-xs text-text-secondary">入会</dt><dd className="mt-1 text-xl">{report.trial.enrolled ?? '―'}<span className="ml-1 text-xs">人</span></dd></div>
+              <div><dt className="text-xs text-text-secondary">入会率</dt><dd className="mt-1 text-xl">{report.trial.rate == null ? '―' : report.trial.rate.toFixed(1)}<span className="ml-1 text-xs">%</span></dd></div>
+            </dl>
             <p className="mt-2 text-xs font-normal text-text-secondary">
-              予約タイトルに「体験」を含むものをカウントしています。ただし体験予約は正式な会員アカウントに紐づいていないため、そのうち何人が実際に入会したか(分子)はアプリ上で自動集計できません。入会経路が「紹介」以外の新規会員を体験経由とみなすなど、手動での突き合わせが必要です。
+              直近{report.trial.periodMonths}ヶ月の申込分{report.trial.through ? `・${report.trial.through}確認` : '・集計未取得'}
             </p>
           </section>
 

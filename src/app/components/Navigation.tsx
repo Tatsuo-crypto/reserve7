@@ -68,6 +68,7 @@ function NavigationContent() {
     }
     
     if (pathname?.startsWith('/admin/analytics')) return '売上集計'
+    if (pathname?.startsWith('/admin/marketing')) return '集客'
     if (pathname?.startsWith('/admin/sales')) return '売上管理'
     if (pathname?.startsWith('/admin/payroll')) return '給与計算'
     if (pathname?.startsWith('/admin/karte')) return pageTitleOverride || 'カルテ'

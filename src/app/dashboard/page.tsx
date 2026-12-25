@@ -140,6 +140,7 @@ const AdminDashboard = () => {
               <OtherGridItem href="/admin/capacity" label="稼働率" iconName="chartBar" />
               <OtherGridItem href="/admin/demographics" label="会員統計" iconName="userGroup" />
               <OtherGridItem href="/admin/business-report" label="経営レポート" iconName="documentText" />
+              <OtherGridItem href="/admin/marketing" label="集客" iconName="chartBar" />
             </div>
           </div>
         )}
