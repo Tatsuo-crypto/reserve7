@@ -11,8 +11,12 @@ const validDay = value => typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.tes
 
 function mergeEmailApplicants(input) {
   const groups = []
+  const excludedIds = new Set(input.filter(row => row.exclusion?.kind === 'sales').flatMap(row => row.message_ids || []))
   for (const raw of [...input].sort((a, b) => a.applied_on.localeCompare(b.applied_on))) {
     if (!validDay(raw.applied_on) || !Array.isArray(raw.message_ids) || !raw.message_ids.length) throw new Error('Verified application email is required')
+    const excludedCount = raw.message_ids.filter(id => excludedIds.has(id)).length
+    if (excludedCount === raw.message_ids.length) continue
+    if (excludedCount) throw new Error('Mixed sales and trial emails require separate application records')
     const names = [...new Set((raw.names || []).map(normalizeName).filter(Boolean))]
     const emails = [...new Set((raw.emails || []).map(normalizeEmail).filter(Boolean))]
     if (!names.length || names.some(name => /テスト|test|動作確認|計測|予約不要/i.test(name) || ['三井達雄', 'TatsuoMitsui', '榎本純', '純榎本'].includes(name))) throw new Error('Excluded application')
