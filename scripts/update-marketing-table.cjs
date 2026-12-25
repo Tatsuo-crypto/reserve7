@@ -9,7 +9,13 @@ function mountConversionReport() {
   section.id = 'emailConversions'
   section.className = 'report-item'
   section.setAttribute('aria-label', '体験申込・入会')
-  section.innerHTML = '<h2 class="report-title">体験申込・入会</h2><div class="report-body"><div class="conversion-filters"><select aria-label="入会集計の期間" id="conversionYear"></select><select aria-label="入会集計の店舗" id="conversionStore"></select></div><div id="conversionSummary"></div></div>'
+  const heading = document.createElement('h2')
+  heading.className = 'report-title'
+  heading.textContent = '体験申込・入会'
+  const body = document.createElement('div')
+  body.className = 'report-body'
+  body.innerHTML = '<div class="conversion-filters"><select aria-label="入会集計の期間" id="conversionYear"></select><select aria-label="入会集計の店舗" id="conversionStore"></select></div><div id="conversionSummary"></div>'
+  section.append(heading, body)
   old.before(section)
   const yearSelect = document.getElementById('conversionYear')
   const storeSelect = document.getElementById('conversionStore')
