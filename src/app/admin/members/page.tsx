@@ -20,6 +20,8 @@ import { useStoreChange } from '@/hooks/useStoreChange'
 import { countsAsMember } from '@/lib/membership-ledger'
 import { invalidateClientFetchCache } from '@/lib/client-fetch-cache'
 
+type Applicant = { memberId: string; date: string; receipt: string; name: string; outcome: string | null }
+
 function MembersPageContent() {
   const { count: storeChangeCount, currentStoreId } = useStoreChange()
   const { data: session, status } = useSession()
@@ -28,6 +30,7 @@ function MembersPageContent() {
   const trainerToken = searchParams.get('trainerToken')
   const canViewMembers = status === 'authenticated' && session?.user?.role === 'ADMIN'
   const memberScope = JSON.stringify([session?.user?.id ?? session?.user?.email, currentStoreId, storeChangeCount])
+  const [trials, setTrials] = useState<Applicant[] | null>([])
   const [members, setMembers] = useState<Member[]>([])
   const [loadedMemberScope, setLoadedMemberScope] = useState<string | null>(null)
   const [selectedPlan, setSelectedPlan] = useState<string | null>(null)
@@ -53,12 +56,13 @@ function MembersPageContent() {
     const controller = new AbortController()
     setSelectedPlan(null)
     setMembers([])
+    setTrials([])
     setError('')
 
     const fetchMembers = async () => {
       try {
         // The server scopes this list to the session and current store cookie.
-        const response = await fetch('/api/admin/members?compact=true', {
+        const response = await fetch('/api/admin/members?compact=true&trials=true', {
           cache: 'no-store',
           signal: controller.signal,
         })
@@ -67,6 +71,7 @@ function MembersPageContent() {
         if (controller.signal.aborted) return
         const data = result.data || result
         setMembers(data.members || [])
+        setTrials(data.trials === null ? null : data.trials || [])
       } catch (error) {
         if (controller.signal.aborted) return
         console.error('Fetch Error:', error)
@@ -201,7 +206,9 @@ function MembersPageContent() {
   // Calculate stats
   // AJ-1: 「会員数」には都度(プラン)・休会・退会の人を含めない。プラン別内訳は都度も1つの
   // プランとして表示したいので、こちらはstatus=activeの全員(都度含む)を対象のままにする。
-  const activeMembers = members.filter(m => m.status === 'active')
+  const inMemberList = (m: Member & { registration_source?: string }) =>
+    m.status === 'active' && !(m.registration_source === 'trial_web' && (!m.plan || m.plan === '未契約'))
+  const activeMembers = members.filter(inMemberList)
   const countedMembers = activeMembers.filter(m => countsAsMember(m))
   const totalActive = countedMembers.length
 
@@ -221,6 +228,26 @@ function MembersPageContent() {
   return (
     <div className="min-h-screen bg-surface-base pt-4 pb-12">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+        {trials === null && <p role="alert" className="mb-3 text-sm">体験者を取得できませんでした。再読み込みしてください。</p>}
+        {!!trials?.length && (
+          <section aria-label="体験者" className="mb-4 rounded-2xl border border-border-subtle bg-surface-raised px-4 py-3 shadow-sm">
+            <h2 className="pb-2 text-base font-semibold text-text-primary">体験者</h2>
+            <div className="divide-y divide-border-subtle">
+              {trials.map(person => (
+                <Link key={person.receipt} href={`/admin/members/${person.memberId}/edit`}
+                  className="flex min-h-14 items-center justify-between gap-3 py-2 hover:bg-surface-base">
+                  <span className="min-w-0 break-words text-base font-semibold text-text-primary">
+                    {person.name}
+                    <span className="block text-xs font-normal text-text-secondary">{person.date.slice(5).replace('-', '/')} 申込　{person.receipt}</span>
+                  </span>
+                  <span className="shrink-0 text-sm font-medium text-brand-600">
+                    {person.outcome === 'enrolled' ? '入会' : person.outcome === 'considering' ? '検討中' : '聞き取り'} 〉
+                  </span>
+                </Link>
+              ))}
+            </div>
+          </section>
+        )}
         {/* Stats Cards */}
         <div className="grid grid-cols-1 md:grid-cols-4 gap-4 mb-8 items-start">
           <div className="bg-surface-raised rounded-2xl p-6 shadow-sm border border-border-subtle">
@@ -340,7 +367,7 @@ function MembersPageContent() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-gray-100">
-                  {(showOnlyActive ? sortedMembers.filter(m => (m.status || 'active') === 'active') : sortedMembers).map((member) => (
+                  {(showOnlyActive ? sortedMembers.filter(inMemberList) : sortedMembers).map((member) => (
                     <tr 
                       key={member.id}
                       onClick={() => router.push(`/admin/members/${member.id}?name=${encodeURIComponent('会員')}`)}

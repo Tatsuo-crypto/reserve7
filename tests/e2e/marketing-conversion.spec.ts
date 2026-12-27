@@ -55,6 +55,10 @@ for (const width of [320, 390, 768, 1440]) {
     await expect(page.locator('[data-conversion-total="rate"]')).toHaveText(total.rate!.toFixed(1) + '%')
     await expect(page.locator('[data-conversion-store="sekimae"]')).toContainText('関前店')
     await expect(page.locator('[data-conversion-store="musashisakai"]')).toContainText('武蔵境店')
+    await Promise.all([
+      page.waitForResponse('**/api/admin/marketing/conversion'),
+      page.getByRole('button', { name: '再読み込み' }).click(),
+    ])
     await page.screenshot({ path: testInfo.outputPath(`marketing-${width}-all.png`), fullPage: true })
     await page.getByLabel('集計期間', { exact: true }).selectOption('2026')
     await expect(page.locator('[data-conversion-period]')).toHaveCount(12)
@@ -71,6 +75,68 @@ for (const width of [320, 390, 768, 1440]) {
     await page.screenshot({ path: testInfo.outputPath(`marketing-${width}-store.png`), fullPage: true })
   })
 }
+
+test.describe('集客表の更新', () => {
+  test.use({ viewport: { width: 320, height: 568 }, isMobile: true, hasTouch: true })
+
+  test('当日分を含む受付でメール集計の重複を除き、引き下げ・ボタン・画面復帰で再取得する', async ({ page }, testInfo) => {
+    const snapshot = {
+      from: '2026-12-25', through: '2026-12-27',
+      rows: [
+        { date: '2026-12-25', store: 'sekimae', status: 'enrolled', count: 2 },
+        { date: '2026-12-26', store: 'sekimae', status: 'not_found', count: 9 },
+      ],
+    }
+    const today = { date: '2026-12-27', store: 'sekimae', source: 'maps', discovery: null, reason: null, count: 1 }
+    const rows = [
+      { ...today, date: '2026-12-26', status: 'considering', count: 2 },
+      { ...today, status: 'pending' },
+      { ...today, status: 'declined' },
+      { ...today, status: 'scheduled', store: 'musashisakai' },
+    ]
+    let unavailable = false
+    await page.route('**/api/**', route => {
+      const path = new URL(route.request().url()).pathname
+      if (path === '/api/auth/session') return route.fulfill({ json: { user: { role: 'ADMIN' }, expires: '2099-01-01T00:00:00Z' } })
+      if (path === '/api/admin/marketing/conversion') return route.fulfill({ json: unavailable
+        ? { ...snapshot, trialSummaryUnavailable: true }
+        : { ...snapshot, trialSummary: { through: today.date, rows } } })
+      return route.fulfill({ json: {} })
+    })
+    await page.goto('/admin/marketing')
+    const totals = page.locator('[data-conversion-total]')
+    await expect(totals).toHaveText(['7人', '2人', '28.6%'])
+    await page.getByLabel('集計店舗').selectOption('sekimae')
+    await expect(totals).toHaveText(['6人', '2人', '33.3%'])
+    Object.assign(rows[1], { status: 'enrolled', discovery: 'Google検索', reason: '通いやすさ' })
+    rows.push({ ...today, status: 'pending' })
+    const touch = await page.context().newCDPSession(page)
+    await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: 140, y: 165 }] })
+    await touch.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: 140, y: 265 }] })
+    await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
+    await expect(totals).toHaveText(['7人', '3人', '42.9%'])
+    await expect(page.getByLabel('集計店舗')).toHaveValue('sekimae')
+    await page.getByText('アプリ受付分の入会状況').click()
+    await expect(page.locator('details dl dd')).toHaveText(['1人', '2人', '0人', '1人', '1人'])
+    await page.getByText('体験のきっかけ・決め手').click()
+    for (const [heading, answer] of [['知ったきっかけ', 'Google検索'], ['選んだ理由', '通いやすさ']]) {
+      await expect(page.getByRole('table', { name: heading }).locator('tbody tr')).toHaveText([answer + '1人1人'])
+    }
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+    await page.getByText('体験のきっかけ・決め手').evaluate(node => node.scrollIntoView({ block: 'center' }))
+    await page.screenshot({ path: testInfo.outputPath('marketing-refresh-320.png') })
+
+    unavailable = true
+    await page.getByRole('button', { name: '再読み込み' }).click()
+    await expect(page.getByText(/前回の受付分/)).toBeVisible()
+    await expect(totals).toHaveText(['7人', '3人', '42.9%'])
+    unavailable = false
+    rows.length = 0
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+    await expect(totals).toHaveText(['2人', '2人', '100.0%'])
+    await expect(page.getByText(/前回の受付分/)).toHaveCount(0)
+  })
+})
 
 test('standalone marketing table uses the same anonymous cohort and filters', async ({ page }, testInfo) => {
   const table = process.env.MARKETING_STANDALONE_HTML
