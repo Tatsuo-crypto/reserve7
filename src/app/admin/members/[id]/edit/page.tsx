@@ -328,7 +328,7 @@ export default function EditMemberPage() {
         if (!isRetry) {
           window.setTimeout(() => saveMemberData(true), 1500)
         } else {
-          setSaveStatus('idle')
+          setSaveStatus('error')
         }
       }
     } catch (error) {
@@ -336,7 +336,7 @@ export default function EditMemberPage() {
       if (!isRetry) {
         window.setTimeout(() => saveMemberData(true), 1500)
       } else {
-        setSaveStatus('idle')
+        setSaveStatus('error')
       }
     } finally {
       setLoading(false)
@@ -453,9 +453,6 @@ export default function EditMemberPage() {
             <Section title="基本情報">
               <TextArea label="基本情報メモ" name="basicMemo" value={valueOf(counseling.basicMemo)} onValue={updateCounseling} placeholder="例：デスクワーク中心、勤務時間が不規則など" />
               <TextField label="氏名" name="fullName" value={formData.fullName} onChange={handleChange} required placeholder="山田 太郎" />
-              {formData.storeId && session?.user?.role === 'ADMIN' && (
-                <TrialReceiptLink key={`${memberId}:${formData.storeId}`} memberId={memberId} storeId={formData.storeId} />
-              )}
               <TextField label="フリガナ" name="furigana" value={valueOf(counseling.furigana)} onValue={updateCounseling} placeholder="ヤマダ タロウ" />
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <TextField label="生年月日" type="date" name="birthDate" value={formData.birthDate} onChange={handleChange} />
@@ -633,6 +630,9 @@ export default function EditMemberPage() {
           )}
         </div>
 
+        {formData.storeId && session?.user?.role === 'ADMIN' && (
+          <TrialReceiptLink key={`${memberId}:${formData.storeId}`} memberId={memberId} storeId={formData.storeId} />
+        )}
         <div className="px-5 md:px-6 py-4 border-t border-border-strong flex flex-col md:flex-row gap-3 md:items-center md:justify-between">
           <div className="flex gap-3">
             <Button
@@ -671,6 +671,8 @@ export default function EditMemberPage() {
 function TrialReceiptLink({ memberId, storeId }: { memberId: string; storeId: string }) {
   const [receipts, setReceipts] = useState<TrialReceipt[]>([])
   const [receipt, setReceipt] = useState('')
+  const [linked, setLinked] = useState(false)
+  const [outcome, setOutcome] = useState<string | null>(null)
   const [linking, setLinking] = useState(false)
   const [error, setError] = useState('')
 
@@ -685,7 +687,10 @@ function TrialReceiptLink({ memberId, storeId }: { memberId: string; storeId: st
         if (!response.ok) throw new Error()
         const result = await response.json()
         if (!Array.isArray(result.receipts)) throw new Error()
-        if (!controller.signal.aborted && !result.linked) setReceipts(result.receipts)
+        if (controller.signal.aborted) return
+        setLinked(result.linked === true)
+        setOutcome(result.outcome ?? null)
+        if (!result.linked) setReceipts(result.receipts)
       } catch {
         if (!controller.signal.aborted) setError('体験申込みを取得できませんでした。')
       }
@@ -706,6 +711,7 @@ function TrialReceiptLink({ memberId, storeId }: { memberId: string; storeId: st
       })
       if (!response.ok) throw new Error()
       setReceipts([])
+      setLinked(true)
     } catch {
       setError('紐づけできませんでした。再読み込みしてください。')
     } finally {
@@ -713,9 +719,42 @@ function TrialReceiptLink({ memberId, storeId }: { memberId: string; storeId: st
     }
   }
 
+  const decide = async (next: string) => {
+    if (linking || next === outcome) return
+    setLinking(true)
+    setError('')
+    try {
+      const response = await fetch('/api/admin/marketing/receipts', {
+        method: 'PATCH', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ memberId, storeId, outcome: next, previous: outcome }),
+      })
+      if (!response.ok || (await response.json()).outcome !== next) throw new Error()
+      setOutcome(next)
+    } catch {
+      setError('結果を保存できませんでした。再読み込みして入会状況をご確認ください。')
+    } finally {
+      setLinking(false)
+    }
+  }
+  if (linked) return (
+    <fieldset className="mx-5 mb-4 min-w-0" disabled={linking}>
+      <legend className="mb-2 text-sm font-semibold">体験結果</legend>
+      <div className="grid grid-cols-3 gap-2">
+        {[['enrolled','入会'], ['considering','検討中'], ['declined','見送り']].map(([key, label]) => (
+          <button key={key} type="button" aria-pressed={outcome === key} onClick={() => decide(key)}
+            className={`min-h-11 rounded-lg border text-sm font-semibold ${outcome === key
+              ? 'border-brand-600 bg-brand-600 text-white' : 'border-border-strong text-text-secondary'}`}>
+            {outcome === key && <span aria-hidden="true">✓ </span>}{label}
+          </button>
+        ))}
+      </div>
+      {error && <p role="alert" className="mt-2 text-sm text-red-700">{error}</p>}
+      {linking && <p role="status" className="mt-2 text-sm">保存中…</p>}
+    </fieldset>
+  )
   if (!receipts.length && !error) return null
   return (
-    <div className="space-y-2">
+    <div className="mx-5 mb-4 space-y-2">
       {receipts.length > 0 && (
         <label className="block">
           <FieldLabel label="体験申込み" />

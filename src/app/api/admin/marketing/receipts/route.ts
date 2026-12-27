@@ -19,8 +19,14 @@ export async function GET(req: NextRequest) {
     p_store: storeId, p_member: memberId ?? null,
   })
   if (error || !Array.isArray(data?.receipts)) return fail(503)
+  let outcome = null
+  if (data.linked && memberId) {
+    const person = await supabaseAdmin.rpc('marketing_trial_people', { p_store: storeId, p_member: memberId })
+    if (person.error || person.data?.length !== 1) return fail(503)
+    outcome = person.data[0].outcome
+  }
   return NextResponse.json({
-    linked: data.linked === true,
+    outcome, linked: data.linked === true,
     receipts: data.receipts.map(({ receipt, date, name }: {receipt: string; date: string; name: string}) => ({ receipt, date, name })),
   }, { headers })
 }
@@ -36,4 +42,20 @@ export async function POST(req: NextRequest) {
   })
   if (error || data !== memberId) return fail(409)
   return NextResponse.json({ linked: true }, { headers })
+}
+
+const value = z.enum(['enrolled', 'considering', 'declined'])
+const decision = fields.extend({ outcome: value, previous: value.nullable() }).strict()
+
+export async function PATCH(req: NextRequest) {
+  if (!(await getAuthenticatedUser())?.isAdmin) return fail(403)
+  if (req.headers.get('sec-fetch-site') === 'cross-site' || !req.headers.get('content-type')?.startsWith('application/json')) return fail(403)
+  const result = decision.safeParse(await req.json().catch(() => null))
+  if (!result.success) return fail(400)
+  const { memberId, storeId, outcome, previous } = result.data
+  const { data, error } = await supabaseAdmin.rpc('marketing_trial_decide', {
+    p_member: memberId, p_store: storeId, p_outcome: outcome, p_previous: previous,
+  })
+  if (error || data !== true) return fail(409)
+  return NextResponse.json({ outcome }, { headers })
 }

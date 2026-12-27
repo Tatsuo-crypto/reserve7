@@ -139,7 +139,8 @@ export async function GET(request: NextRequest) {
     const compact = searchParams.get('compact') === 'true'
 
     // Build base query
-    const listCompactMemberSelect = 'id, full_name, plan, status, store_id, created_at, billing_start_month'
+    const withTrials = compact && !allStores && !dietOnly && user.isAdmin && searchParams.get('trials') === 'true'
+    const listCompactMemberSelect = 'id, full_name, plan, status, store_id, created_at, billing_start_month' + (withTrials ? ', registration_source' : '')
     const dietCompactMemberSelect = 'id, full_name, plan, status, store_id, created_at, lifestyle_settings!left(visible_tabs)'
     const fullMemberSelect = 'id, full_name, email, plan, status, store_id, shared_calendar_store_ids, monthly_fee, transfer_day, billing_start_month, created_at, memo, access_token, online_reminder_enabled, push_notification_enabled, birth_date, age, gender, height_cm, activity_level, target_weight_kg, lifestyle_settings!left(visible_tabs)'
     const memberSelect = compact ? (dietOnly ? dietCompactMemberSelect : listCompactMemberSelect) : fullMemberSelect
@@ -274,6 +275,12 @@ export async function GET(request: NextRequest) {
       stores: storesById.get(member.store_id) || null
     }))
 
+    if (withTrials) {
+      const { data, error } = await supabaseAdmin.rpc('marketing_trial_people', { p_store: user.storeId, p_member: null })
+      const trials = Array.isArray(data) && !error ? data : null
+      return NextResponse.json({ data: { members: membersWithStores, stores, trials } },
+        { headers: { 'Cache-Control': 'private, no-store', Vary: 'Cookie' } })
+    }
     return createSuccessResponse({ members: membersWithStores, stores })
   } catch (error) {
     console.error('Error:', error)

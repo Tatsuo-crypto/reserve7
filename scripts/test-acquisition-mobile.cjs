@@ -65,7 +65,7 @@ async function run() {
 
 async function mockApi(context) {
   const stores = shops.map(({ id, name }) => ({ id, name }))
-  const state = { created: [], linked: [], saved: {}, patches: [], errors: [], unavailable: false }
+  const state = { outcomes: {}, created: [], linked: [], saved: {}, patches: [], errors: [], unavailable: false }
   const response = (url, method, body) => {
     const { pathname, searchParams } = url
     const memberId = searchParams.get('memberId')
@@ -76,12 +76,21 @@ async function mockApi(context) {
       case 'GET /api/admin/diet-updates': return { unreadCount: 0, unreadMemberIds: [] }
       case 'GET /api/admin/stores':
       case 'GET /api/admin/stores/options': return { stores }
+      case 'GET /api/admin/members':
+        return { data: { members: [], trials: shops.filter(shop => shop.key === state.store).map(shop => ({
+          name: shop.applicant, date: shop.date, receipt: shop.receipt, memberId: shop.member, outcome: state.outcomes[shop.member] ?? null,
+        })) } }
+      case 'PATCH /api/admin/marketing/receipts':
+        assert.equal(body.previous, state.outcomes[body.memberId] ?? null)
+        assert.equal(body.storeId, shops.find(shop => shop.member === body.memberId).id)
+        state.outcomes[body.memberId] = body.outcome
+        return { outcome: body.outcome }
       case 'GET /api/admin/marketing/receipts': {
         const shop = shops.find(s => s.id === storeId)
         assert(shop)
         if (memberId && memberId !== id(13)) assert.equal(memberId, shop.member)
         const linked = memberId && (memberId !== id(13) || state.linked.length > 0)
-        return { linked: !!linked, receipts: linked ? [] : [
+        return { linked: !!linked, outcome: state.outcomes[memberId] ?? null, receipts: linked ? [] : [
           { name: shop.applicant, date: shop.date, receipt: shop.receipt },
           { name: shop.applicant, date: '2026-03-06', receipt: shop.receipt.replace('001', '002') },
         ] }
@@ -141,7 +150,7 @@ function conversion(state) {
   const replies = shops.map((shop, i) => {
     const { route, gymReason } = state.saved[shop.member].counseling_profile
     return { date: shop.date, store: shop.key, source: i ? 'ads' : 'maps', discovery: route === '紹介' ? '知人の紹介' : route,
-      reason: gymReason, status: i ? 'scheduled' : 'enrolled', count: 1 }
+      reason: gymReason, status: state.outcomes[shop.member] ?? 'pending', count: 1 }
   })
   return { ...snapshot, trialSummary: { through: '2026-03-04', rows: [
     // Overlap with the email snapshot. This person appears once in the total.
@@ -207,6 +216,26 @@ async function checkMobile(page, state, width) {
     await page.reload()
     await expect(route).toHaveValue(shop.route)
     await expect(reason).toHaveValue(shop.reason)
+    state.store = shop.key
+    await page.goto('/admin/members')
+    const trial = page.getByRole('region', { name: '体験者', exact: true }).getByRole('link')
+    await expect(trial).toContainText(shop.applicant)
+    await shoot('intake-' + shop.key, trial)
+    const before = state.created.length
+    await trial.click()
+    await page.waitForURL('**/admin/members/' + shop.member + '/edit')
+    await expect(reason).toHaveValue(shop.reason)
+    const selectOutcome = async name => {
+      const button = page.getByRole('button', { name, exact: true })
+      await button.click()
+      await expect(button).toHaveAttribute('aria-pressed', 'true')
+    }
+    await selectOutcome('検討中')
+    await selectOutcome(shop.key === 'sekimae' ? '入会' : '見送り')
+    await shoot('outcome-' + shop.key, page.getByRole('group', { name: '体験結果' }))
+    await page.reload()
+    await expect(page.getByRole('button', { name: shop.key === 'sekimae' ? '入会' : '見送り', exact: true })).toHaveAttribute('aria-pressed', 'true')
+    assert.equal(before, state.created.length)
   }
   assert.equal(state.created.length, 2)
   assert.equal(state.linked.length, 0)
