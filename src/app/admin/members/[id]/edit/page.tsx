@@ -9,6 +9,7 @@ import Link from 'next/link'
 
 type Choice = { label: string; value: string }
 type CounselingData = Record<string, string | string[]>
+type TrialReceipt = { receipt: string; name: string; date: string }
 
 const tabs = [
   '基本情報',
@@ -27,6 +28,7 @@ const choices: Record<string, Choice[]> = {
     { label: '回答しない', value: 'no_answer' },
   ],
   route: ['Google検索', 'Googleマップ', 'Instagram', '紹介', 'チラシ', '通りがかり', 'ホームページ', 'その他'].map(v => ({ label: v, value: v })),
+  gymReason: ['通いやすさ', '料金', '口コミ・評判', '紹介', '予約の取りやすさ', '初心者でも安心', 'その他'].map(v => ({ label: v, value: v })),
   purposes: ['ダイエット', '体を引き締めたい', '筋力アップ', '体力をつけたい', '姿勢改善', '肩こり・腰痛改善', '健康診断の数値改善', '運動習慣をつけたい', '産後の体型戻し', 'その他'].map(v => ({ label: v, value: v })),
   mainPurpose: ['ダイエット', '引き締め', '筋力アップ', '体力向上', '姿勢改善', '痛み・不調改善', '健康改善', '運動習慣', 'その他'].map(v => ({ label: v, value: v })),
   bodyParts: ['お腹', '二の腕', '背中', 'お尻', '太もも', 'ふくらはぎ', '顔まわり', '全体的に', '特になし'].map(v => ({ label: v, value: v })),
@@ -66,6 +68,7 @@ const emptyCounseling: CounselingData = {
   weightKg: '',
   job: '',
   route: '',
+  gymReason: '',
   basicMemo: '',
   purposes: [],
   mainPurpose: '',
@@ -447,9 +450,12 @@ export default function EditMemberPage() {
 
         <div className="p-5 md:p-6">
           {activeTab === 0 && (
-            <Section title="基本情報" description="初回カウンセリングで最初に確認する内容です。">
+            <Section title="基本情報">
               <TextArea label="基本情報メモ" name="basicMemo" value={valueOf(counseling.basicMemo)} onValue={updateCounseling} placeholder="例：デスクワーク中心、勤務時間が不規則など" />
               <TextField label="氏名" name="fullName" value={formData.fullName} onChange={handleChange} required placeholder="山田 太郎" />
+              {formData.storeId && session?.user?.role === 'ADMIN' && (
+                <TrialReceiptLink key={`${memberId}:${formData.storeId}`} memberId={memberId} storeId={formData.storeId} />
+              )}
               <TextField label="フリガナ" name="furigana" value={valueOf(counseling.furigana)} onValue={updateCounseling} placeholder="ヤマダ タロウ" />
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <TextField label="生年月日" type="date" name="birthDate" value={formData.birthDate} onChange={handleChange} />
@@ -461,7 +467,16 @@ export default function EditMemberPage() {
                 <TextField label="体重" type="number" name="weightKg" value={valueOf(counseling.weightKg)} onValue={updateCounseling} required unit="kg" placeholder="55" />
               </div>
               <TextField label="職業" name="job" value={valueOf(counseling.job)} onValue={updateCounseling} placeholder="会社員" />
-              <ChoiceGroup label="来店経路" name="route" value={valueOf(counseling.route)} options={choices.route} onValue={updateCounseling} />
+              <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+                <SelectField label="何で知りましたか？" name="route" value={valueOf(counseling.route)} onChange={e => updateCounseling('route', e.target.value)}>
+                  <option value="">未回答</option>
+                  {choices.route.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
+                </SelectField>
+                <SelectField label="うちを選んだ理由は？" name="gymReason" value={valueOf(counseling.gymReason)} onChange={e => updateCounseling('gymReason', e.target.value)}>
+                  <option value="">未回答</option>
+                  {choices.gymReason.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
+                </SelectField>
+              </div>
             </Section>
           )}
 
@@ -649,6 +664,81 @@ export default function EditMemberPage() {
           </div>
         </div>
       </form>
+    </div>
+  )
+}
+
+function TrialReceiptLink({ memberId, storeId }: { memberId: string; storeId: string }) {
+  const [receipts, setReceipts] = useState<TrialReceipt[]>([])
+  const [receipt, setReceipt] = useState('')
+  const [linking, setLinking] = useState(false)
+  const [error, setError] = useState('')
+
+  useEffect(() => {
+    const controller = new AbortController()
+    const query = new URLSearchParams({ storeId, memberId })
+    const fetchReceipts = async () => {
+      try {
+        const response = await fetch(`/api/admin/marketing/receipts?${query}`, {
+          cache: 'no-store', signal: controller.signal,
+        })
+        if (!response.ok) throw new Error()
+        const result = await response.json()
+        if (!Array.isArray(result.receipts)) throw new Error()
+        if (!controller.signal.aborted && !result.linked) setReceipts(result.receipts)
+      } catch {
+        if (!controller.signal.aborted) setError('体験申込みを取得できませんでした。')
+      }
+    }
+    fetchReceipts()
+    return () => controller.abort()
+  }, [memberId, storeId])
+
+  const linkReceipt = async () => {
+    if (!receipt || linking) return
+    setLinking(true)
+    setError('')
+    try {
+      const response = await fetch('/api/admin/marketing/receipts', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ receipt, memberId, storeId }),
+      })
+      if (!response.ok) throw new Error()
+      setReceipts([])
+    } catch {
+      setError('紐づけできませんでした。再読み込みしてください。')
+    } finally {
+      setLinking(false)
+    }
+  }
+
+  if (!receipts.length && !error) return null
+  return (
+    <div className="space-y-2">
+      {receipts.length > 0 && (
+        <label className="block">
+          <FieldLabel label="体験申込み" />
+          <select
+            name="receipt"
+            value={receipt}
+            onChange={e => { setReceipt(e.target.value); setError('') }}
+            disabled={linking}
+            className="h-12 w-full min-w-0 truncate rounded-lg border border-border-strong bg-surface-base px-3 text-base text-text-primary focus:border-brand-500"
+          >
+            <option value="">選択してください</option>
+            {receipts.map(item => (
+              <option key={item.receipt} value={item.receipt}>{item.date}　{item.name}　{item.receipt}</option>
+            ))}
+          </select>
+        </label>
+      )}
+      {receipt && receipts.length > 0 && (
+        <Button type="button" onClick={linkReceipt} disabled={linking} className="min-h-11 w-full">
+          {linking ? '紐づけ中…' : '紐づける'}
+        </Button>
+      )}
+      {error && <p role="alert" className="text-sm text-red-600">{error}</p>}
     </div>
   )
 }

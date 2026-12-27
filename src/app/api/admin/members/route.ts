@@ -304,7 +304,7 @@ export async function POST(request: NextRequest) {
       return createErrorResponse('管理者権限が必要です', 403)
     }
 
-    const { fullName, email, googleCalendarEmail, plan, status, memo, storeId, monthlyFee, startMonth, registrationDate, onlineReminderEnabled, pushNotificationEnabled, birthDate, gender, heightCm, activityLevel, targetWeightKg, allowDuplicateName } = await request.json()
+    const { fullName, email, googleCalendarEmail, plan, status, memo, storeId, monthlyFee, startMonth, registrationDate, onlineReminderEnabled, pushNotificationEnabled, birthDate, gender, heightCm, activityLevel, targetWeightKg, allowDuplicateName, receipt } = await request.json()
 
     // Validation
     // 名前とメールアドレスは任意（空欄の場合はダミー値を設定）
@@ -317,6 +317,11 @@ export async function POST(request: NextRequest) {
     if (fee === null || !Number.isInteger(fee) || fee < 0 || fee > 2147483647) {
       return createErrorResponse('月額費用を0以上の整数で入力してください', 400)
     }
+    if (receipt !== undefined && (typeof receipt !== 'string' || !/^[A-Z0-9-]{4,40}$/i.test(receipt)
+      || typeof fullName !== 'string' || !fullName.trim() || allowDuplicateName || plan || fee !== 0 || startMonth
+      || request.headers.get('sec-fetch-site') === 'cross-site' || !request.headers.get('content-type')?.startsWith('application/json'))) {
+      return createErrorResponse('申込みを選び直してください。', 400)
+    }
     if (fullName && !allowDuplicateName) {
       const { data: candidates, error: candidateError } = await supabaseAdmin.from('users')
         .select('id, full_name, status').eq('store_id', storeId).neq('role', 'ADMIN')
@@ -326,6 +331,15 @@ export async function POST(request: NextRequest) {
       if (duplicates.length) return NextResponse.json({ error: '同じ氏名の会員が登録されています。復帰の場合は既存の会員から設定してください。', duplicates }, { status: 409 })
     }
 
+
+    if (receipt !== undefined) {
+      // Selection, creation and binding succeed together, even when two requests arrive.
+      const { data: id, error } = await supabaseAdmin.rpc('marketing_trial_attach', {
+        p_receipt: receipt, p_store: storeId, p_member: null, p_name: fullName,
+      })
+      if (error || !id) return createErrorResponse('受付の登録状況を確認してください。', 409)
+      return createSuccessResponse({ member: { id } })
+    }
 
     // Validate status if provided
     if (status && !['active', 'suspended', 'withdrawn'].includes(status)) {

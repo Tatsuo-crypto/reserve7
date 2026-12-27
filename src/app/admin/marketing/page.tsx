@@ -6,6 +6,47 @@ import { useRouter } from 'next/navigation'
 import useSWR from 'swr'
 import Icon from '@/components/ui/icons'
 import { conversionStores, summarizeConversions } from '@/lib/marketing-conversion.cjs'
+import type { TrialRow } from '@/app/api/admin/marketing/conversion/route'
+
+type TrialSummary = { through: string; rows: TrialRow[] }
+
+const sourceLabels: Record<string, string> = {
+  ads: 'Google広告', maps: 'Googleマップ', googleOrganic: 'Google（経路不明）', search: '検索',
+  direct: '直接', referral: '紹介', other: 'その他', unknown: '不明',
+}
+const breakdowns = [
+  ['source', '流入元別'], ['discovery', '知ったきっかけ'], ['reason', '選んだ理由'],
+] as const
+
+function TrialBreakdown({ rows }: { rows: TrialRow[] }) {
+  if (!rows.length) return null
+  return <details className="mt-5 border-t border-border-subtle">
+    <summary className="cursor-pointer py-3">体験のきっかけ・決め手</summary>
+    {breakdowns.map(([field, heading]) => {
+      const groups = new Map<string, { applicants: number; enrolled: number }>()
+      for (const row of rows) {
+        const label = field === 'source' ? sourceLabels[row.source] : row[field]
+        if (!label) continue
+        const group = groups.get(label) ?? { applicants: 0, enrolled: 0 }
+        group.applicants += row.count
+        if (row.status === 'enrolled') group.enrolled += row.count
+        groups.set(label, group)
+      }
+      if (!groups.size) return null
+      const entries = Array.from(groups).sort((a, b) => b[1].applicants - a[1].applicants)
+      return <table key={field} aria-label={heading} className="mb-3 w-full table-fixed text-right text-xs sm:text-sm">
+        <thead className="border-b border-border-subtle text-text-secondary"><tr>
+          <th className="w-1/2 py-2 text-left font-normal">{heading}</th>
+          <th className="font-normal">申込</th><th className="font-normal">入会</th>
+        </tr></thead>
+        <tbody>{entries.map(([label, group]) => <tr key={label} className="border-b border-border-subtle">
+          <th scope="row" className="py-2 text-left font-normal">{label}</th>
+          <td>{group.applicants}人</td><td>{group.enrolled}人</td>
+        </tr>)}</tbody>
+      </table>
+    })}
+  </details>
+}
 
 export default function MarketingPage() {
   const { data: session, status } = useSession()
@@ -13,17 +54,29 @@ export default function MarketingPage() {
   const allowed = status === 'authenticated' && session?.user.role === 'ADMIN'
   const [year, setYear] = useState('all')
   const [store, setStore] = useState('all')
+  const [lastSummary, setLastSummary] = useState<TrialSummary>()
   const { data, error, isValidating, mutate } = useSWR(allowed ? '/api/admin/marketing/conversion' : null, async url => {
     const response = await fetch(url, { cache: 'no-store' })
     if (!response.ok) throw new Error('集計を取得できませんでした')
     return response.json()
   }, { refreshInterval: 60_000, revalidateOnFocus: true })
   useEffect(() => {
+    if (data?.trialSummary) setLastSummary(data.trialSummary)
+  }, [data?.trialSummary])
+  useEffect(() => {
     if (status === 'unauthenticated') router.replace('/login')
     else if (status === 'authenticated' && !allowed) router.replace('/dashboard')
   }, [status, allowed, router])
   if (!allowed) return null
-  const result = data ? summarizeConversions(data, year, store) : null
+  const trials: TrialSummary | undefined = data?.trialSummary ?? (data?.trialSummaryUnavailable ? lastSummary : undefined)
+  // Use the extra dates only for display. An updated email snapshot takes precedence on overlapping days.
+  const additions = trials?.rows.filter(row => row.date > data.through) ?? []
+  const view = trials && additions.length
+    ? { through: trials.through, rows: [...data.rows, ...additions] }
+    : data
+  const result = view ? summarizeConversions(view, year, store) : null
+  const breakdown = trials?.rows.filter(row => (store === 'all' || row.store === store)
+    && (year === 'all' || row.date.startsWith(year + '-'))) ?? []
   const rate = (value: number | null) => value == null ? '―' : `${value.toFixed(1)}%`
   return <main className="mx-auto max-w-3xl px-3 pb-28 pt-3 text-sm sm:px-6">
     <div className="mb-4 flex items-center gap-2">
@@ -36,6 +89,9 @@ export default function MarketingPage() {
       <button type="button" title="再読み込み" aria-label="再読み込み" disabled={isValidating} onClick={() => mutate()} className="ml-auto flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-text-secondary"><Icon name="refresh" size={18} /></button>
     </div>
     {error && <p role="alert" className="mb-4 text-sm">集計を更新できませんでした。</p>}
+    {!error && data?.trialSummaryUnavailable && <p role="status" className="mb-4 text-sm">
+      体験受付を更新できませんでした。{trials ? '前回の受付分を表示しています。' : '確定分のみ表示しています。'}
+    </p>}
     {!result ? <p role="status">読み込み中...</p> : <>
       <dl className="mb-5 grid grid-cols-3 divide-x divide-border-subtle border-y border-border-subtle py-4 text-center">
         <div><dt className="text-xs text-text-secondary">体験申込</dt><dd className="mt-1 text-2xl font-medium" data-conversion-total="applicants">{result.applicants}<span className="ml-1 text-xs font-normal">人</span></dd></div>
@@ -49,7 +105,17 @@ export default function MarketingPage() {
       </section>
       <section aria-label="期間別集計"><table className="w-full table-fixed text-right text-xs sm:text-sm"><thead className="border-b border-border-subtle text-text-secondary"><tr><th className="w-[31%] py-2 text-left font-normal">{year === 'all' ? '年' : '月'}</th><th className="font-normal">申込</th><th className="font-normal">入会</th><th className="font-normal">入会率</th></tr></thead>
         <tbody>{result.periods.map((row: any) => <tr key={row.period} className="border-b border-border-subtle" data-conversion-period={row.period}><th className="py-3 text-left font-normal">{year === 'all' ? `${row.period}年` : `${Number(row.period.slice(5))}月`}</th><td>{row.applicants}人</td><td>{row.enrolled}人</td><td>{rate(row.rate)}</td></tr>)}</tbody></table></section>
-      <details className="mt-5 border-t border-border-subtle py-3 text-xs text-text-secondary"><summary className="cursor-pointer">集計基準・確認日</summary><div className="mt-3 space-y-2"><p>{data.from}〜{data.through}</p><p>体験申込は申込メールの人数。重複・テストは除外。</p><p>入会は開始済みの通常プラン履歴。過去の移行分・退会済みも含みます。</p><p>入会は申込月・申込店舗に集計します。入会予定は{result.scheduled}人です。</p></div></details>
+      <TrialBreakdown rows={breakdown} />
+      <details className="mt-5 border-t border-border-subtle py-3 text-xs text-text-secondary">
+        <summary className="cursor-pointer">集計基準・確認日</summary>
+        <div className="mt-3 space-y-2">
+          <p>申込メールの確定分　{data.from}〜{data.through}（重複・テストを除外）</p>
+          {trials && trials.through > data.through && <p>アプリ受付分　確定日の翌日から{trials.through}まで</p>}
+          {!!breakdown.length && <p>流入元はアプリ受付分、きっかけ・理由は回答がある分を集計します。</p>}
+          <p>入会は開始済みの通常プラン履歴。過去の移行分・退会済みも含みます。</p>
+          <p>入会は申込月・申込店舗に集計します。入会予定は{result.scheduled}人です。</p>
+        </div>
+      </details>
     </>}
   </main>
 }

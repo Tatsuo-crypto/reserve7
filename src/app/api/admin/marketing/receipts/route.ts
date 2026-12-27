@@ -1,0 +1,39 @@
+import { NextRequest, NextResponse } from 'next/server'
+import { z } from 'zod'
+import { getAuthenticatedUser } from '@/lib/api-utils'
+import { supabaseAdmin } from '@/lib/supabase'
+
+export const dynamic = 'force-dynamic'
+const fields = z.object({ storeId: z.string().uuid(), memberId: z.string().uuid() })
+const body = fields.extend({ receipt: z.string().regex(/^[A-Z0-9-]{4,40}$/i) }).strict()
+const headers = { 'Cache-Control': 'private, no-store', Vary: 'Cookie' }
+const fail = (status: number) => NextResponse.json({ error: '体験申込みを確認してください。' }, { status, headers })
+
+// Existing full administrators can manage both stores. Each lookup/attachment is store-bound.
+export async function GET(req: NextRequest) {
+  if (!(await getAuthenticatedUser())?.isAdmin) return fail(403)
+  const result = fields.partial({ memberId: true }).safeParse(Object.fromEntries(req.nextUrl.searchParams))
+  if (!result.success) return fail(400)
+  const { storeId, memberId } = result.data
+  const { data, error } = await supabaseAdmin.rpc('marketing_trial_options', {
+    p_store: storeId, p_member: memberId ?? null,
+  })
+  if (error || !Array.isArray(data?.receipts)) return fail(503)
+  return NextResponse.json({
+    linked: data.linked === true,
+    receipts: data.receipts.map(({ receipt, date, name }: {receipt: string; date: string; name: string}) => ({ receipt, date, name })),
+  }, { headers })
+}
+
+export async function POST(req: NextRequest) {
+  if (!(await getAuthenticatedUser())?.isAdmin) return fail(403)
+  if (req.headers.get('sec-fetch-site') === 'cross-site' || !req.headers.get('content-type')?.startsWith('application/json')) return fail(403)
+  const result = body.safeParse(await req.json().catch(() => null))
+  if (!result.success) return fail(400)
+  const { receipt, memberId, storeId } = result.data
+  const { data, error } = await supabaseAdmin.rpc('marketing_trial_attach', {
+    p_receipt: receipt, p_store: storeId, p_member: memberId, p_name: null,
+  })
+  if (error || data !== memberId) return fail(409)
+  return NextResponse.json({ linked: true }, { headers })
+}
