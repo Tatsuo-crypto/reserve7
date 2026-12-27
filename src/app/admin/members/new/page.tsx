@@ -11,6 +11,8 @@ type StoreOption = {
   name: string
 }
 
+type TrialReceipt = { receipt: string; name: string; date: string }
+
 export default function NewMemberPage() {
   const { data: session, status } = useSession()
   const router = useRouter()
@@ -19,6 +21,10 @@ export default function NewMemberPage() {
   const [duplicates, setDuplicates] = useState<{ id: string; full_name: string }[]>([])
   const [allowDuplicateName, setAllowDuplicateName] = useState(false)
   const [stores, setStores] = useState<StoreOption[]>([])
+  const [receipts, setReceipts] = useState<TrialReceipt[]>([])
+  const [receipt, setReceipt] = useState('')
+  const [receiptError, setReceiptError] = useState(false)
+  const selectedReceipt = receipts.find(item => item.receipt === receipt)
   const [formData, setFormData] = useState({
     fullName: '',
     storeId: '',
@@ -59,9 +65,37 @@ export default function NewMemberPage() {
     fetchStores()
   }, [])
 
+  useEffect(() => {
+    if (!formData.storeId || session?.user?.role !== 'ADMIN') return
+    const controller = new AbortController()
+    const query = new URLSearchParams({ storeId: formData.storeId })
+    const fetchReceipts = async () => {
+      try {
+        const response = await fetch(`/api/admin/marketing/receipts?${query}`, {
+          cache: 'no-store', signal: controller.signal,
+        })
+        if (!response.ok) throw new Error()
+        const result = await response.json()
+        if (!Array.isArray(result.receipts)) throw new Error()
+        if (!controller.signal.aborted) setReceipts(result.receipts)
+      } catch {
+        if (!controller.signal.aborted) setReceiptError(true)
+      }
+    }
+    fetchReceipts()
+    return () => controller.abort()
+  }, [formData.storeId, session?.user?.role])
+
   const handleChange = (e: ChangeEvent<HTMLInputElement | HTMLSelectElement>) => {
     const { name, value } = e.target
-    setFormData(prev => ({ ...prev, [name]: value }))
+    if (name === 'storeId' && value !== formData.storeId) {
+      setReceipt('')
+      setReceipts([])
+      setReceiptError(false)
+    }
+    if (name === 'receipt') setReceipt(value)
+    else setFormData(prev => ({ ...prev, [name]: value }))
+    setError('')
     setDuplicates([])
     setAllowDuplicateName(false)
   }
@@ -70,7 +104,7 @@ export default function NewMemberPage() {
     e.preventDefault()
     if (loading) return
 
-    const fullName = formData.fullName.trim()
+    const fullName = (selectedReceipt?.name ?? formData.fullName).trim()
     if (!fullName) {
       setError('氏名を入力してください。')
       return
@@ -89,6 +123,7 @@ export default function NewMemberPage() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           fullName,
+          receipt: selectedReceipt?.receipt,
           allowDuplicateName,
           storeId: formData.storeId,
           plan: null,
@@ -114,7 +149,7 @@ export default function NewMemberPage() {
         return
       }
 
-      router.push(`/admin/members/${member.id}`)
+      router.push(`/admin/members/${member.id}/edit`)
     } catch {
       setError('会員を登録できませんでした。もう一度お試しください。')
     } finally {
@@ -135,7 +170,6 @@ export default function NewMemberPage() {
       <main className="mx-auto max-w-md">
         <div className="mb-6 text-center">
           <h1 className="text-xl font-medium text-text-primary">体験者を登録</h1>
-          <p className="mt-2 text-sm text-text-secondary">体験に来た方を登録します。入会が決まった後にプランや入会日を設定します。</p>
         </div>
 
         <form onSubmit={handleSubmit} className="rounded-3xl border border-border-subtle bg-surface-raised p-5">
@@ -146,30 +180,22 @@ export default function NewMemberPage() {
           )}
           {duplicates.length > 0 && (
             <div className="mb-4 space-y-3 text-sm">
-              {duplicates.map(member => <Link key={member.id} href={`/admin/members/${member.id}/history`} className="block text-brand-600">{member.full_name}の契約・復帰を設定</Link>)}
+              {duplicates.map(member => (
+                <Link key={member.id} href={`/admin/members/${member.id}/${selectedReceipt ? 'edit' : 'history'}`} className="block text-brand-600">
+                  {member.full_name}{selectedReceipt ? 'の体験申込みを確認' : 'の契約・復帰を設定'}
+                </Link>
+              ))}
               <label className="flex items-center gap-2 text-text-secondary"><input type="checkbox" checked={allowDuplicateName} onChange={event => setAllowDuplicateName(event.target.checked)} />同姓同名の別人として登録する</label>
             </div>
           )}
 
           <div className="space-y-4">
-            <Field label="氏名">
-              <input
-                type="text"
-                name="fullName"
-                value={formData.fullName}
-                onChange={handleChange}
-                autoComplete="name"
-                className="h-12 w-full rounded-2xl border border-border-subtle bg-surface-base px-4 text-base text-text-primary outline-none focus:border-brand-500"
-                placeholder="山田 太郎"
-                required
-              />
-            </Field>
-
             <Field label="店舗">
               <select
                 name="storeId"
                 value={formData.storeId}
                 onChange={handleChange}
+                disabled={loading}
                 className="h-12 w-full rounded-2xl border border-border-subtle bg-surface-base px-4 text-base text-text-primary outline-none focus:border-brand-500"
                 required
               >
@@ -180,17 +206,38 @@ export default function NewMemberPage() {
               </select>
             </Field>
 
-          </div>
+            {receipts.length > 0 && (
+              <Field label="体験申込み">
+                <select
+                  name="receipt"
+                  value={receipt}
+                  onChange={handleChange}
+                  disabled={loading}
+                  className="h-12 w-full min-w-0 truncate rounded-2xl border border-border-subtle bg-surface-base px-3 text-base text-text-primary outline-none focus:border-brand-500"
+                >
+                  <option value="">手入力</option>
+                  {receipts.map(item => (
+                    <option key={item.receipt} value={item.receipt}>{item.date}　{item.name}　{item.receipt}</option>
+                  ))}
+                </select>
+              </Field>
+            )}
+            {receiptError && <p role="alert" className="text-sm text-red-600">体験申込みを取得できませんでした。氏名を手入力できます。</p>}
 
-          <div className="mt-6 rounded-2xl bg-surface-base px-4 py-3">
-            <div className="text-sm text-text-primary">登録後、基本情報を入力できます</div>
-            <div className="mt-2 flex flex-wrap gap-2">
-              {['招待URL', 'ダイエット', '通知', 'プロフィール'].map(item => (
-                <span key={item} className="rounded-full bg-surface-overlay px-3 py-1 text-xs text-text-secondary">
-                  {item}
-                </span>
-              ))}
-            </div>
+            <Field label="氏名">
+              <input
+                type="text"
+                name="fullName"
+                value={selectedReceipt?.name ?? formData.fullName}
+                readOnly={!!selectedReceipt}
+                disabled={loading}
+                onChange={handleChange}
+                autoComplete="name"
+                className="h-12 w-full rounded-2xl border border-border-subtle bg-surface-base px-4 text-base text-text-primary outline-none focus:border-brand-500 read-only:text-text-secondary"
+                placeholder="山田 太郎"
+                required
+              />
+            </Field>
           </div>
 
           <div className="mt-6 flex gap-3">
