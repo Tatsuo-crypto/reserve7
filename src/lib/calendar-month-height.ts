@@ -1,32 +1,17 @@
-const DAY_HEIGHT = 20
-const OVERFLOW_HEIGHT = 14
 const MAX_BOOKINGS = 5
 
-export function calendarDayHeight(heights: number[]) {
-  const visible = heights.slice(0, MAX_BOOKINGS)
-  return DAY_HEIGHT + visible.reduce((sum, height) => sum + height + 1, 0)
-    + (heights.length > MAX_BOOKINGS ? OVERFLOW_HEIGHT : 0)
+// Five rows, including the link to the daily schedule on busy dates.
+export function calendarVisibleBookings(total: number) {
+  return total > MAX_BOOKINGS ? MAX_BOOKINGS - 1 : total
 }
 
-export function calendarWeekHeights(required: number[], available: number) {
-  const minimum = DAY_HEIGHT + OVERFLOW_HEIGHT + 1
-  const budget = Math.max(required.length * minimum, Math.floor(available))
-  const needs = required.map(height => Math.max(minimum, height))
-  const total = needs.reduce((sum, height) => sum + height, 0)
-  if (total <= budget) return needs.map(height => height + (budget - total) / needs.length)
-  const demand = total - minimum * needs.length
-  const spare = budget - minimum * needs.length
-  return needs.map(height => minimum + (height - minimum) * spare / demand)
-}
-
-export function calendarVisibleBookings(heights: number[], rowHeight: number) {
-  let used = DAY_HEIGHT
-  let count = 0
-  for (let index = 0; index < Math.min(heights.length, MAX_BOOKINGS); index++) {
-    used += heights[index] + 1
-    const overflow = index + 1 < heights.length ? OVERFLOW_HEIGHT : 0
-    if (used + overflow > rowHeight - 1) break
-    count = index + 1
-  }
-  return count
+// Independent of booking counts. Reserve room for the grid and cell borders.
+export function calendarMonthLayout(available: number, weeks: number) {
+  const height = Math.max(Math.floor(available), 1 + 41 * weeks)
+  const cell = Math.floor((height - 1) / weeks) - 1
+  const day = cell < 48 ? 10 : cell < 68 ? 12 : 16
+  const padding = cell < 68 ? 0 : 2
+  const gap = cell < 51 ? 0 : 1
+  const slot = Math.min(16, (cell - day - 2 * padding - (MAX_BOOKINGS - 1) * gap) / MAX_BOOKINGS)
+  return { height, day, padding, gap, slot, fontSize: Math.min(9.5, Math.max(6, slot - 0.6)) }
 }

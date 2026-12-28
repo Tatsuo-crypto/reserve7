@@ -5,7 +5,7 @@ const { createTrainerPreview } = require('../fixtures/trainer-preview.cjs')
 test.use({ timezoneId: 'Asia/Tokyo', serviceWorkers: 'block' })
 
 for (const width of [320, 390, 1280]) {
-  test(`five bookings, single-line guests and consistent trainer controls at ${width}px`, async ({ page }, testInfo) => {
+  test(`five rows, single-line guests and consistent trainer controls at ${width}px`, async ({ page }, testInfo) => {
     await page.setViewportSize({ width, height: 844 })
     await page.clock.install({ time: new Date('2026-12-07T08:00:00+09:00') })
     const fixture = createTrainerPreview(new Date('2026-12-07T08:00:00+09:00'))
@@ -15,7 +15,8 @@ for (const width of [320, 390, 1280]) {
       const url = new URL(route.request().url())
       if (url.pathname === '/api/calendar') {
         const names = ['森下1/4', 'ゲスト\n三宅', '上村3/10', '西島4/7', '予約不可', '米谷1/4', '竹田2/4']
-        const reservations = [7, 8].flatMap(day => names.slice(0, day === 7 ? 7 : 6).map((title, index) => ({
+        const days = [{ day: 7, total: 7 }, { day: 8, total: 6 }, { day: 9, total: 5 }]
+        const reservations = days.flatMap(({ day, total }) => names.slice(0, total).map((title, index) => ({
           id: `${day}-${index}`, title,
           startTime: `2026-12-${String(day).padStart(2, '0')}T${String(index + 1).padStart(2, '0')}:00:00Z`,
           endTime: `2026-12-${String(day).padStart(2, '0')}T${String(index + 2).padStart(2, '0')}:00:00Z`,
@@ -30,16 +31,18 @@ for (const width of [320, 390, 1280]) {
     await page.goto('/trainer/preview')
     const seventh = page.locator('[data-calendar-date="2026-12-07"]')
     const eighth = page.locator('[data-calendar-date="2026-12-08"]')
-    await expect(seventh.locator('[data-calendar-reservation]')).toHaveCount(5)
-    await expect(seventh.locator('[data-calendar-overflow]')).toHaveText('+2')
-    await expect(eighth.locator('[data-calendar-reservation]')).toHaveCount(5)
-    await expect(eighth.locator('[data-calendar-overflow]')).toHaveText('+1')
+    const ninth = page.locator('[data-calendar-date="2026-12-09"]')
+    await expect(seventh.locator('[data-calendar-reservation]')).toHaveCount(4)
+    await expect(seventh.locator('[data-calendar-overflow]')).toHaveText('+3')
+    await expect(eighth.locator('[data-calendar-reservation]')).toHaveCount(4)
+    await expect(eighth.locator('[data-calendar-overflow]')).toHaveText('+2')
+    await expect(ninth.locator('[data-calendar-reservation]')).toHaveCount(5)
+    await expect(ninth.locator('[data-calendar-overflow]')).toHaveCount(0)
     const guest = seventh.locator('[data-calendar-reservation]').filter({ hasText: '三宅' })
     await expect(guest).toHaveText('三宅')
     await expect(guest.locator('[data-calendar-label-line]')).toHaveCount(1)
-    await expect(guest).toHaveCSS('font-size', '9.5px')
-    await expect(seventh.locator('[data-calendar-reservation]').filter({ hasText: '予約不可' }).locator('[data-calendar-label-line]')).toHaveCount(1)
-    await expect(seventh.locator('[data-calendar-reservation]').first()).toHaveCSS('font-size', '9.5px')
+    await expect(ninth.locator('[data-calendar-reservation]').last()).toHaveText('予約不可')
+    await expect(ninth.locator('[data-calendar-reservation]').last().locator('[data-calendar-label-line]')).toHaveCount(1)
     await expect(page.locator('[data-calendar-legend] > div')).toHaveCSS('font-size', '9.5px')
     for (const name of ['前の月', '次の月', '予約状況を更新']) {
       const button = page.getByRole('button', { name, exact: true })
@@ -104,15 +107,19 @@ for (const engine of ['chromium', 'webkit'] as const) {
         await page.goto('/trainer/preview')
         const day = page.locator('[data-calendar-date="2026-08-03"]')
         await expect(day.locator('[data-calendar-overflow]')).toBeVisible()
-        const visibleCount = await day.locator('[data-calendar-reservation]').count()
-        expect(visibleCount).toBeLessThanOrEqual(5)
-        await expect(day.locator('[data-calendar-overflow]')).toHaveText(`+${7 - visibleCount}`)
-        const grid = page.locator('[data-store-booking-calendar] .grid-cols-7').last()
-        expect(await grid.evaluate(element => getComputedStyle(element).gridTemplateRows.split(' ').length)).toBe(6)
-        for (const chip of await day.locator('[data-calendar-reservation]').all()) await expect(chip).toHaveCSS('font-size', '9.5px')
-        if (visibleCount >= 2) await expect(day.locator('[data-calendar-reservation]').filter({ hasText: '三宅' }).locator('[data-calendar-label-line]')).toHaveCount(1)
+        const bookings = day.locator('[data-calendar-reservation]')
+        await expect(bookings).toHaveCount(4)
+        await expect(day.locator('[data-calendar-overflow]')).toHaveText('+3')
+        const rowHeights = await page.locator('[data-calendar-grid]').evaluate(grid =>
+          getComputedStyle(grid).gridTemplateRows.split(' ').map(value => parseFloat(value)))
+        expect(rowHeights).toHaveLength(6)
+        expect(Math.max(...rowHeights) - Math.min(...rowHeights)).toBeLessThanOrEqual(1)
+        const sizes = await bookings.evaluateAll(chips => chips.map(chip => parseFloat(getComputedStyle(chip).fontSize)))
+        expect(Math.min(...sizes)).toBeGreaterThanOrEqual(6)
+        expect(Math.max(...sizes)).toBeLessThanOrEqual(9.5)
+        await expect(bookings.locator('[data-calendar-label-line]')).toHaveCount(4)
+        await expect(bookings.filter({ hasText: '三宅' }).locator('[data-calendar-label-line]')).toHaveCount(1)
         expect(await day.evaluate(element => Array.from(element.querySelectorAll('[data-calendar-reservation], [data-calendar-overflow]')).every(chip => chip.getBoundingClientRect().bottom <= element.getBoundingClientRect().bottom + 0.5))).toBe(true)
-        await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight))
         await expect.poll(() => page.evaluate(() => document.querySelector('[data-calendar-legend]')!.getBoundingClientRect().bottom - document.querySelector('[data-bottom-nav]')!.getBoundingClientRect().top)).toBeLessThanOrEqual(-2)
         expect(await page.locator('header').evaluate(header => header.getBoundingClientRect().top)).toBe(0)
         expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)

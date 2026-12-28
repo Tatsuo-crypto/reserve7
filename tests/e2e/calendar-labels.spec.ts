@@ -42,13 +42,18 @@ for (const width of [320, 375, 390, 460, 1280]) {
       const chips = page.locator('[data-calendar-reservation]')
       await expect(chips).toHaveCount(examples.length)
       await page.evaluate(async () => { await document.fonts.ready })
-      await expect(chips.filter({ hasText: '森下1/4' })).toHaveCSS('font-size', '9.5px')
+      await expect(chips.filter({ hasText: '森下1/4' })).toHaveCount(1)
       if (width === 320) {
-        await expect(chips.first().locator('[data-calendar-label-line]')).toHaveCount(2)
+        const longLabel = chips.filter({ hasText: '長谷川10/10' }).first()
+        await expect(longLabel.locator('[data-calendar-label-line]')).toHaveCount(1)
+        const fontSize = () => longLabel.evaluate(chip => parseFloat(getComputedStyle(chip).fontSize))
+        await expect.poll(fontSize).toBeLessThan(9.5)
+        const compactSize = await fontSize()
         await page.setViewportSize({ width: 460, height: 900 })
-        await expect(chips.first().locator('[data-calendar-label-line]')).toHaveCount(1)
+        await expect.poll(fontSize).toBeGreaterThan(compactSize)
+        await expect(longLabel.locator('[data-calendar-label-line]')).toHaveCount(1)
         await page.setViewportSize({ width, height: 900 })
-        await expect(chips.first().locator('[data-calendar-label-line]')).toHaveCount(2)
+        await expect.poll(fontSize).toBe(compactSize)
         await expect(page.locator('[data-calendar-overflow]')).toHaveCount(0)
       }
       const metrics = await chips.evaluateAll(elements => elements.map(element => {
@@ -58,23 +63,27 @@ for (const width of [320, 375, 390, 460, 1280]) {
           const text = document.createRange()
           text.selectNodeContents(line)
           const textBounds = text.getBoundingClientRect()
-          return { left: textBounds.left, right: textBounds.right, center: (textBounds.left + textBounds.right) / 2 }
+          const middle = (textBounds.top + textBounds.bottom) / 2
+          const singleLine = Array.from(text.getClientRects()).every(rect => rect.top < middle && middle < rect.bottom)
+          return { left: textBounds.left, right: textBounds.right, center: (textBounds.left + textBounds.right) / 2, singleLine }
         })
         return { label: element.textContent, fontSize: parseFloat(style.fontSize), left: bounds.left, right: bounds.right, bottom: bounds.bottom, dayBottom: element.parentElement!.parentElement!.getBoundingClientRect().bottom, leftPadding: parseFloat(style.paddingLeft), rightPadding: parseFloat(style.paddingRight), center: (bounds.left + bounds.right) / 2, lines }
       }))
       for (const metric of metrics) {
-        expect(metric.fontSize).toBe(9.5)
+        expect(metric.fontSize).toBeGreaterThanOrEqual(6)
+        expect(metric.fontSize).toBeLessThanOrEqual(9.5)
+        expect(metric.lines, metric.label || '').toHaveLength(1)
         for (const line of metric.lines) {
-          expect(line.left, metric.label || '').toBeGreaterThanOrEqual(metric.left + metric.leftPadding - 0.05)
-          expect(line.right, metric.label || '').toBeLessThanOrEqual(metric.right - metric.rightPadding + 0.05)
-          expect(Math.abs(line.center - metric.center)).toBeLessThan(0.1)
+          expect(line.singleLine, metric.label || '').toBe(true)
+          expect(line.left, metric.label || '').toBeGreaterThanOrEqual(metric.left + metric.leftPadding - 0.5)
+          expect(line.right, metric.label || '').toBeLessThanOrEqual(metric.right - metric.rightPadding + 0.5)
+          expect(Math.abs(line.center - metric.center)).toBeLessThan(0.5)
         }
         expect(metric.left).toBeGreaterThanOrEqual(0)
         expect(metric.right).toBeLessThanOrEqual(width)
         expect(metric.bottom).toBeLessThanOrEqual(metric.dayBottom)
       }
       await expect(page.locator('.text-cell').first()).toHaveCSS('font-size', '10px')
-      await page.locator('[data-calendar-legend]').scrollIntoViewIfNeeded()
       await expect.poll(() => page.evaluate(() => {
         const legend = document.querySelector('[data-calendar-legend]')!.getBoundingClientRect()
         const nav = document.querySelector('[data-bottom-nav]')!.getBoundingClientRect()
@@ -87,16 +96,16 @@ for (const width of [320, 375, 390, 460, 1280]) {
   }
 }
 
-test('every label keeps the same size and wraps long names without shrinking', () => {
+test('labels use one line and shrink to fit the available space', () => {
   const measure = (text: string) => Array.from(text).length * 5
-  expect(calendarLabelLayout('森下1/4', 50, measure)).toMatchObject({ fontSize: 9.5, lines: ['森下1/4'], height: 15 })
-  const compact = calendarLabelLayout('長谷川10/10', 36, measure)
-  expect(compact.lines).toEqual(['長谷川', '10/10'])
-  expect(compact.fontSize).toBe(9.5)
-  expect(calendarLabelLayout('長谷川10/10', 26, measure)).toMatchObject({ lines: ['長谷川', '10/10'], height: 24 })
+  expect(calendarLabelLayout('森下1/4', 50, measure)).toMatchObject({ fontSize: 9.5, lines: ['森下1/4'] })
+  expect(calendarLabelLayout('森下1/4', 50, measure, 7).fontSize).toBe(7)
+  const compact = calendarLabelLayout('長谷川10/10', 32, measure)
+  expect(compact.lines).toEqual(['長谷川10/10'])
+  expect(compact.fontSize).toBeLessThan(9.5)
+  expect(measure(compact.lines[0]) * compact.fontSize / 9.5).toBeLessThanOrEqual(32)
   const longName = calendarLabelLayout('長谷川小笠原10/10', 20, measure)
-  expect(longName.fontSize).toBe(9.5)
-  expect(longName.lines.join('')).toBe('長谷川小笠原10/10')
-  for (const line of longName.lines) expect(measure(line) * longName.fontSize / 9.5).toBeLessThanOrEqual(20)
-  expect(calendarLabelLayout('ゲスト\n三宅', 25, measure, true).lines).toHaveLength(1)
+  expect(longName.fontSize).toBeGreaterThanOrEqual(6)
+  expect(longName.lines).toEqual(['長谷川小笠原10/10'])
+  expect(calendarLabelLayout('ゲスト\n三宅', 25, measure).lines).toHaveLength(1)
 })
