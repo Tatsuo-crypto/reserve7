@@ -1,4 +1,5 @@
 import { supabaseAdmin } from './supabase'
+import { readManualPlan } from './monthly-membership'
 import { createGoogleCalendarService } from './google-calendar'
 
 async function updateCalendarTitle(service: NonNullable<ReturnType<typeof createGoogleCalendarService>>, reservation: any, title: string, client: any) {
@@ -29,6 +30,8 @@ async function updateCalendarTitle(service: NonNullable<ReturnType<typeof create
 // Parse max count from plan string like "6回", "8回", fallback mapping for known labels
 function getPlanMaxCount(plan: string | undefined): number {
   if (!plan) return 4
+  const manual = readManualPlan(plan)
+  if (manual) return Number(manual.count)
   // explicit label
   if (plan === 'ダイエットコース') return 8
   // numeric like "6回", "8回", "3回" etc.
@@ -280,7 +283,7 @@ export async function updateMonthlyTitles(clientId: string, year: number, month:
  * Diet courses and counseling use cumulative counting
  */
 export function usesCumulativeCount(plan: string): boolean {
-  if (!plan) return false
+  if (!plan || readManualPlan(plan)) return false
   
   // Normalize: trim whitespace and convert to lowercase for comparison
   const normalized = plan.trim().toLowerCase()

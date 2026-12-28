@@ -9,12 +9,14 @@ const body = fields.extend({ receipt: z.string().regex(/^[A-Z0-9-]{4,40}$/i) }).
 const headers = { 'Cache-Control': 'private, no-store', Vary: 'Cookie' }
 const fail = (status: number) => NextResponse.json({ error: '体験申込みを確認してください。' }, { status, headers })
 
-// Existing full administrators can manage both stores. Each lookup/attachment is store-bound.
+// New-member registration can select a store. Existing profiles use the active admin store.
 export async function GET(req: NextRequest) {
-  if (!(await getAuthenticatedUser())?.isAdmin) return fail(403)
+  const user = await getAuthenticatedUser()
+  if (!user?.isAdmin) return fail(403)
   const result = fields.partial({ memberId: true }).safeParse(Object.fromEntries(req.nextUrl.searchParams))
   if (!result.success) return fail(400)
   const { storeId, memberId } = result.data
+  if (memberId && storeId !== user.storeId) return fail(403)
   const { data, error } = await supabaseAdmin.rpc('marketing_trial_options', {
     p_store: storeId, p_member: memberId ?? null,
   })
@@ -32,11 +34,13 @@ export async function GET(req: NextRequest) {
 }
 
 export async function POST(req: NextRequest) {
-  if (!(await getAuthenticatedUser())?.isAdmin) return fail(403)
+  const user = await getAuthenticatedUser()
+  if (!user?.isAdmin) return fail(403)
   if (req.headers.get('sec-fetch-site') === 'cross-site' || !req.headers.get('content-type')?.startsWith('application/json')) return fail(403)
   const result = body.safeParse(await req.json().catch(() => null))
   if (!result.success) return fail(400)
   const { receipt, memberId, storeId } = result.data
+  if (storeId !== user.storeId) return fail(403)
   const { data, error } = await supabaseAdmin.rpc('marketing_trial_attach', {
     p_receipt: receipt, p_store: storeId, p_member: memberId, p_name: null,
   })
@@ -48,11 +52,13 @@ const value = z.enum(['enrolled', 'considering', 'declined'])
 const decision = fields.extend({ outcome: value, previous: value.nullable() }).strict()
 
 export async function PATCH(req: NextRequest) {
-  if (!(await getAuthenticatedUser())?.isAdmin) return fail(403)
+  const user = await getAuthenticatedUser()
+  if (!user?.isAdmin) return fail(403)
   if (req.headers.get('sec-fetch-site') === 'cross-site' || !req.headers.get('content-type')?.startsWith('application/json')) return fail(403)
   const result = decision.safeParse(await req.json().catch(() => null))
   if (!result.success) return fail(400)
   const { memberId, storeId, outcome, previous } = result.data
+  if (storeId !== user.storeId) return fail(403)
   const { data, error } = await supabaseAdmin.rpc('marketing_trial_decide', {
     p_member: memberId, p_store: storeId, p_outcome: outcome, p_previous: previous,
   })

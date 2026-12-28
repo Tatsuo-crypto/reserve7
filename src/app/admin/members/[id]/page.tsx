@@ -384,7 +384,7 @@ export default function MemberDetailPage({ params }: { params: { id: string } })
     if (!member.plan) return '未入会'
     const fee = formatYen(member.monthlyFee)
     if (fee === '未設定') return fee
-    return isDietPlan(member.plan) ? fee : `${fee} / 月`
+    return isDietPlan(member.plan) && !isPersonalPlan(member.plan) ? fee : `${fee} / 月`
   }
 
   const hasDietSupport = (member: MemberDetail) => member.dietSupportEnabled || isDietPlan(member.plan)

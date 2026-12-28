@@ -3,8 +3,10 @@ import { NextRequest, NextResponse } from 'next/server'
 import fs from 'node:fs'
 import vm from 'node:vm'
 import ts from 'typescript'
+import { z } from 'zod'
 import * as stores from '../../src/lib/reservation-store'
 import * as googleColors from '../../src/lib/google-calendar-colors'
+import { readManualPlan } from '../../src/lib/monthly-membership'
 import { PGlite } from '@electric-sql/pglite'
 import { availableBookingSlots, bookingDay } from '../../src/lib/booking-availability'
 
@@ -19,19 +21,19 @@ function browserBookingSlots(url: URL) {
 }
 
 function load(file: string, mocks: Record<string, any>) {
-  const module = { exports: {} as any }
+  const testModule = { exports: {} as any }
   const code = ts.transpileModule(fs.readFileSync(file, 'utf8'), {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 },
   }).outputText
   vm.runInNewContext(code, {
-    module, exports: module.exports, Date, Promise, URL, Set, Map,
+    module: testModule, exports: testModule.exports, Date, Promise, URL, Set, Map, AbortController, setTimeout, clearTimeout,
     console: { log() {}, error() {}, warn() {} },
     require(name: string) {
       if (!(name in mocks)) throw new Error(`Unexpected dependency: ${name}`)
       return mocks[name]
     },
   })
-  return module.exports
+  return testModule.exports
 }
 
 function fixture() {
@@ -57,9 +59,25 @@ function fixture() {
   const calendarCalls: any[] = []
   const notices: any[] = []
   const rpcCalls: any[] = []
+  const trialPeople = [
+    { memberId: '11111111-1111-4111-8111-111111111111', name: '確認 体験', date: '2026-12-05', receipt: 'S-001', trialDate: '2026-12-06', outcome: null as string | null },
+    { memberId: '22222222-2222-4222-8222-222222222222', name: '確認 体験', date: null, receipt: null, trialDate: null, outcome: null as string | null },
+  ]
+  const receipts = [{ name: '確認 体験', date: '2026-12-06', receipt: 'S-002' }]
   const db = {
     async rpc(name: string, args: any) {
       rpcCalls.push({ name, args })
+      if (name === 'trial_member_roster') {
+        expect(args).toEqual({ p_store: one.id })
+        if (name === failedTable) return { data: null, error: { message: 'unavailable' } }
+        const enrolled = trialPeople.filter(person => person.outcome === 'enrolled').map(person => person.memberId)
+        return { data: { trials: trialPeople.filter(person => !person.outcome), enrolled }, error: null }
+      }
+      if (name === 'trial_dates_for_store' || name === 'marketing_trial_options') {
+        expect(args).toEqual({ p_store: one.id, p_member: null })
+        if (name === failedTable) return { data: null, error: { message: 'unavailable' } }
+        return { data: name === 'trial_dates_for_store' ? trialPeople : { receipts }, error: null }
+      }
       if (name !== 'cancel_reservation_recoverably') throw new Error('Unexpected RPC')
       rows.reservations = rows.reservations.filter(row => row.id !== args.p_id)
       return { data: 'cancellation-test', error: null }
@@ -82,6 +100,7 @@ function fixture() {
         lte(key: string, value: any) { filters.push(row => row[key] <= value); return query },
         gte(key: string, value: any) { filters.push(row => row[key] >= value); return query },
         order() { return query }, limit(value: number) { maximum = value; return query },
+        abortSignal() { return query },
         insert(value: any) { action = 'insert'; payload = value; return query },
         update(value: any) { action = 'update'; payload = value; return query },
         delete() { action = 'delete'; return query },
@@ -131,12 +150,21 @@ function fixture() {
     },
   }
   mocks['@/lib/booking-store'] = load('src/lib/booking-store.ts', mocks)
+  mocks['@/lib/booking-trial'] = load('src/lib/booking-trial.ts', { ...mocks, zod: { z } })
+  const trials = load('src/app/api/admin/reservations/trials/route.ts', mocks)
+  const members = () => load('src/app/api/admin/members/route.ts', {
+    ...mocks, 'next-auth': { getServerSession: async () => null }, 'next/headers': {},
+    '@/lib/auth-config': {}, '@/lib/auth-utils': { getStoreDisplayName: () => one.name }, '@/lib/constants': {},
+    '@/lib/membership-ledger': { japanDate: () => '2026-12-10' },
+    '@/lib/membership-utils': { applyCurrentMembership: (member: unknown) => member },
+  }).GET(new NextRequest('http://test/api/admin/members?compact=true&trials=true'))
   const create = load('src/app/api/admin/reservations/route.ts', mocks)
   const change = load('src/app/api/reservations/[id]/route.ts', mocks)
   const trainers = load('src/app/api/admin/trainers/route.ts', mocks)
   const calendar = load('src/app/api/calendar/route.ts', mocks)
   const slotsApi = load('src/app/api/trainer/booking-slots/route.ts', mocks)
   const titles = load('src/lib/title-utils.ts', {
+    './monthly-membership': { readManualPlan },
     './supabase': { supabaseAdmin: db },
     './google-calendar': { createGoogleCalendarService: () => ({ updateEvent: async (eventId: string, payload: any) => {
       calendarCalls.push({ action: 'renumber', eventId, ...payload })
@@ -147,11 +175,83 @@ function fixture() {
   const save = (values: any = {}, token = '') => create.POST(request(`/api/admin/reservations${token ? `?token=${token}` : ''}`, { clientId: 'member-one', startTime, duration: 60, calendarId: one.calendarId, trainerId: 'trainer-two', ...values }))
   const update = (values: any = {}, token = '') => change.PUT(request(`/api/reservations/existing${token ? `?token=${token}` : ''}`, { title: '確認会員1/4', startTime, endTime, ...values }, 'PUT'), { params: { id: 'existing' } })
   const cancel = () => change.DELETE(new NextRequest('http://test/api/reservations/existing', { method: 'DELETE' }), { params: { id: 'existing' } })
-  return { rows, save, update, cancel, trainers, calendar, slotsApi, titles, notices, calendarCalls, rpcCalls, flush: () => Promise.all(background),
+  return { rows, save, update, cancel, trainers, calendar, slotsApi, titles, notices, calendarCalls, rpcCalls, members, trials, trialPeople, receipts, flush: () => Promise.all(background),
     setUser: (value: any) => { user = value }, failConflictCheck: () => { failConflicts = true },
     failTable: (table: string) => { failedTable = table },
   }
 }
+
+test('members show undated, today and future unfinished trials while the picker retains past profiles', async () => {
+  const f = fixture()
+  const [past, manual] = f.trialPeople
+  for (const person of f.trialPeople) {
+    f.rows.users.push({ id: person.memberId, full_name: person.name, store_id: one.id, customer_stage: 'trial' })
+  }
+  const list = async () => (await (await f.members()).json()).data
+  const options = async () => (await (await f.trials.GET(new NextRequest(`http://test/api/admin/reservations/trials?storeId=${one.id}`))).json()).options
+  expect((await list()).trials).toEqual([manual])
+  expect((await list()).trialStoreId).toBe(one.id)
+  past.trialDate = '2026-12-10'
+  expect((await list()).trials).toEqual([past, manual])
+  past.trialDate = '2026-12-11'
+  expect((await list()).trials).toEqual([past, manual])
+  f.receipts.push({ name: past.name, receipt: past.receipt!, date: past.date! })
+  expect((await options()).map((row: any) => row.trialUserId || row.trialReceipt)).toEqual(['S-002', past.memberId, manual.memberId])
+  f.receipts.pop()
+  for (const outcome of ['considering', 'declined', 'enrolled']) {
+    past.outcome = outcome
+    const data = await list()
+    expect(data.trials).toEqual([manual])
+    expect(data.members.map((row: any) => row.id)).toEqual(['member-one', past.memberId, manual.memberId])
+    expect(data.members.map((row: any) => row.enrolled)).toEqual([false, outcome === 'enrolled', false])
+    expect((await options()).map((row: any) => row.trialUserId || row.trialReceipt)).toEqual(['S-002', manual.memberId])
+    expect((await f.save({ clientId: 'TRIAL', trialUserId: past.memberId })).status).toBe(409)
+  }
+  f.failTable('trial_member_roster')
+  expect((await list()).trials).toBeNull()
+})
+
+test('trial options and reservations use the selected store, verified identity and optional receipt', async () => {
+  const f = fixture()
+  const options = (storeId: string) => f.trials.GET(new NextRequest(`http://test/api/admin/reservations/trials?storeId=${storeId}`))
+  expect((await options(two.id)).status).toBe(409)
+  expect(f.rpcCalls).toHaveLength(0)
+  const response = await options(one.id)
+  expect(response.headers.get('cache-control')).toContain('no-store')
+  const data = await response.json()
+  expect(data.options.map((item: any) => item.trialUserId || item.trialReceipt)).toEqual(['S-002', ...f.trialPeople.map(item => item.memberId)])
+  expect(new Set(data.options.map((item: any) => item.label)).size).toBe(3)
+  for (const item of f.trialPeople) {
+    const g = fixture()
+    expect((await g.save({ clientId: 'TRIAL', trialUserId: item.memberId, title: '別人', notes: 'メモ' })).status).toBe(200)
+    expect(g.rows.reservations[0]).toMatchObject({
+      client_id: null, trial_user_id: item.memberId, public_trial_receipt: item.receipt,
+      title: '体験 - 確認 体験', notes: '[体験] 確認 体験 - メモ',
+    })
+    expect(g.notices).toEqual([])
+  }
+  expect((await f.save({ clientId: 'TRIAL', trialReceipt: 'S-002' })).status).toBe(200)
+  expect(f.rows.reservations[0]).toMatchObject({ client_id: null, trial_user_id: null, public_trial_receipt: 'S-002' })
+})
+
+test('trial links fail closed on mismatched selections, outdated receipts, trainer access and read failures', async () => {
+  const f = fixture()
+  const trial = { clientId: 'TRIAL', trialUserId: f.trialPeople[0].memberId }
+  expect((await f.save(trial, 'token-one')).status).toBe(403)
+  expect((await f.save({ ...trial, clientId: 'GUEST' })).status).toBe(400)
+  expect((await f.save({ ...trial, calendarId: two.id })).status).toBe(409)
+  expect((await f.save({ ...trial, trialReceipt: 'S-002' })).status).toBe(409)
+  expect((await f.save({ ...trial, trialUserId: 'invalid' })).status).toBe(409)
+  expect((await f.save({ ...trial, trialUserId: '33333333-3333-4333-8333-333333333333' })).status).toBe(409)
+  f.receipts.length = 0
+  expect((await f.save({ clientId: 'TRIAL', trialReceipt: 'S-002' })).status).toBe(409)
+  f.failTable('trial_dates_for_store')
+  expect((await f.save(trial)).status).toBe(503)
+  expect(f.rows.reservations).toHaveLength(0)
+  expect((await f.save({ clientId: 'TRIAL', title: '体験 - 確認 体験' }, 'token-one')).status).toBe(200)
+  expect(f.rows.reservations[0]).not.toHaveProperty('trial_user_id')
+  expect(f.rows.reservations[0]).not.toHaveProperty('public_trial_receipt')
+})
 
 test('a trainer belonging to store 2 can book a store 1 member at store 1', async () => {
   const f = fixture()

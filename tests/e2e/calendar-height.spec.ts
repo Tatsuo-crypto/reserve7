@@ -3,6 +3,9 @@ import { RESERVATION_STORES } from '../../src/lib/reservation-store'
 import { calendarDayHeight, calendarWeekHeights, calendarVisibleBookings } from '../../src/lib/calendar-month-height'
 const { createTrainerPreview } = require('../fixtures/trainer-preview.cjs')
 
+// The first of August in Japan is still July in the CI runner's UTC zone.
+test.use({ timezoneId: 'Asia/Tokyo' })
+
 test('busy weeks do not stretch empty weeks or lose overflow counts', () => {
   const rows = calendarWeekHeights([150, 37, 37, 37, 37, 37], 400)
   expect(rows.reduce((a, b) => a + b, 0)).toBeCloseTo(400)

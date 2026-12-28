@@ -3,16 +3,27 @@ import { supabaseAdmin } from '@/lib/supabase'
 import { getAuthenticatedUser, createErrorResponse, createSuccessResponse } from '@/lib/api-utils'
 import { addMonths, format, parseISO } from 'date-fns'
 import { contractAtDate, japanDate, monthlyContract } from '@/lib/membership-ledger'
-import { recordedMonthlyPricing } from '@/lib/monthly-membership'
+import { planSuggestions, recordedMonthlyPricing } from '@/lib/monthly-membership'
 
 export const dynamic = 'force-dynamic'
+
+// Only the member's own stores can supply suggestions. Do not send other
+// members' records, individual combinations, notes, or identifiers.
+async function suggestionsForStore(store: string) {
+  const { data, error } = await supabaseAdmin.from('membership_history')
+    .select('plan, monthly_fee')
+    .eq('store_id', store).eq('status', 'active').like('plan', '% 月_回（%）')
+    .order('created_at', { ascending: false })
+  if (error) console.error('Plan suggestions unavailable:', error.code)
+  return [store, planSuggestions(data || [])] as const
+}
 
 export async function GET(request: NextRequest, { params }: { params: { id: string } }) {
   try {
     const user = await getAuthenticatedUser()
     if (!user?.isAdmin) return createErrorResponse('管理者権限が必要です', 403)
     const [members, histories, payments] = await Promise.all([
-      supabaseAdmin.from('users').select('id, full_name, email, created_at, billing_start_month, plan, monthly_fee, status, store_id').eq('id', params.id).single(),
+      supabaseAdmin.from('users').select('id, full_name, created_at, billing_start_month, plan, monthly_fee, status, store_id').eq('id', params.id).single(),
       supabaseAdmin.from('membership_history').select('*').eq('user_id', params.id).order('start_date'),
       supabaseAdmin.from('sales').select('*').eq('user_id', params.id).eq('type', 'monthly_fee'),
     ])
@@ -36,6 +47,7 @@ export async function GET(request: NextRequest, { params }: { params: { id: stri
       const paid = payment?.status === 'paid' && Boolean(payment.payment_date)
       timeline.push({
         month,
+        storeId: contract.storeId,
         plan: contract.plan,
         expectedAmount: contract.amount,
         actualAmount: paid ? payment.amount : null,
@@ -49,8 +61,11 @@ export async function GET(request: NextRequest, { params }: { params: { id: stri
       })
     }
 
+    const stores = Array.from(new Set([current.store_id, ...history.map(row => row.store_id)].filter(Boolean)))
+    const suggestions = Object.fromEntries(await Promise.all(stores.map(suggestionsForStore)))
     return createSuccessResponse({
-      member: { id: member.id, fullName: member.full_name, email: member.email, plan: current.plan, monthlyFee: current.monthly_fee, status: current.status, pricing: current.status === 'active' ? recordedMonthlyPricing(current.contract) : null },
+      member: { id: member.id, fullName: member.full_name, storeId: current.store_id, plan: current.plan, monthlyFee: current.monthly_fee, status: current.status, pricing: current.status === 'active' ? recordedMonthlyPricing(current.contract) : null },
+      suggestions,
       payments: timeline.reverse(),
     })
   } catch (error) {

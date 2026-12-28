@@ -20,6 +20,7 @@
     "icons:build": "node scripts/generate-icons.mjs"
   },
   "dependencies": {
+    "@fontsource-variable/noto-sans-jp": "6.0.0",
     "@heroicons/react": "^2.2.0",
     "@supabase/supabase-js": "^2.38.0",
     "@types/bcryptjs": "^2.4.6",

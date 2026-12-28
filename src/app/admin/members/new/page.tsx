@@ -4,6 +4,8 @@ import { useEffect, useState, type ChangeEvent, type FormEvent, type ReactNode }
 import { useRouter } from 'next/navigation'
 import { useSession } from 'next-auth/react'
 import Button from '@/components/ui/Button'
+import { useStoreChange } from '@/hooks/useStoreChange'
+import { getUserStoreId } from '@/lib/auth-utils'
 import Link from 'next/link'
 
 type StoreOption = {
@@ -15,6 +17,8 @@ type TrialReceipt = { receipt: string; name: string; date: string }
 
 export default function NewMemberPage() {
   const { data: session, status } = useSession()
+  const { currentStoreId } = useStoreChange()
+  const preferredStoreId = currentStoreId || getUserStoreId(session?.user?.email ?? '')
   const router = useRouter()
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
@@ -42,6 +46,7 @@ export default function NewMemberPage() {
   }, [status, session, router])
 
   useEffect(() => {
+    if (status !== 'authenticated') return
     const fetchStores = async () => {
       try {
         const response = await fetch('/api/admin/stores')
@@ -49,24 +54,30 @@ export default function NewMemberPage() {
 
         const result = await response.json()
         const data = result.data || result
-        const storesList = data.stores || []
+        const storesList: StoreOption[] = data.stores || []
         setStores(storesList)
 
-        if (storesList.length > 0) {
-          setFormData(prev => ({ ...prev, storeId: storesList[0].id }))
-        } else {
-          setError('店舗情報を読み込めませんでした。')
-        }
+        if (!storesList.length) setError('店舗情報を読み込めませんでした。')
       } catch {
         setError('店舗情報を読み込めませんでした。')
       }
     }
 
     fetchStores()
-  }, [])
+  }, [status])
+
+  useEffect(() => {
+    const store = stores.find(item => item.id === preferredStoreId) ?? stores[0]
+    if (store) setFormData(prev => ({ ...prev, storeId: store.id }))
+  }, [stores, preferredStoreId])
 
   useEffect(() => {
     if (!formData.storeId || session?.user?.role !== 'ADMIN') return
+    setReceipt('')
+    setReceipts([])
+    setReceiptError(false)
+    setDuplicates([])
+    setAllowDuplicateName(false)
     const controller = new AbortController()
     const query = new URLSearchParams({ storeId: formData.storeId })
     const fetchReceipts = async () => {
@@ -88,11 +99,6 @@ export default function NewMemberPage() {
 
   const handleChange = (e: ChangeEvent<HTMLInputElement | HTMLSelectElement>) => {
     const { name, value } = e.target
-    if (name === 'storeId' && value !== formData.storeId) {
-      setReceipt('')
-      setReceipts([])
-      setReceiptError(false)
-    }
     if (name === 'receipt') setReceipt(value)
     else setFormData(prev => ({ ...prev, [name]: value }))
     setError('')
@@ -118,18 +124,23 @@ export default function NewMemberPage() {
     setError('')
 
     try {
+      // Keep the new record, its date editor and the booking calendar in the selected store.
+      if (formData.storeId !== preferredStoreId && stores.some(store => store.id === formData.storeId)) {
+        document.cookie = `admin_store_preference=${formData.storeId}; path=/; max-age=31536000`
+        window.dispatchEvent(new Event('storeChange'))
+      }
       const response = await fetch('/api/admin/members', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           fullName,
           receipt: selectedReceipt?.receipt,
+          manualTrial: selectedReceipt ? undefined : true,
           allowDuplicateName,
           storeId: formData.storeId,
           plan: null,
           monthlyFee: 0,
           startMonth: null,
-          registrationDate: new Date().toISOString().split('T')[0],
           status: 'active',
           onlineReminderEnabled: true,
           pushNotificationEnabled: false,

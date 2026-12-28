@@ -51,7 +51,7 @@ module.exports = {
           'conic-gradient(from 180deg at 50% 50%, var(--tw-gradient-stops))',
       },
       fontFamily: {
-        // N-4: 日本語UIのための日本語フォント。next/font側で読み込んだCSS変数を参照する。
+        // N-4: 日本語UIのための日本語フォント。globals.cssで読み込んだCSS変数を参照する。
         sans: ['var(--font-noto-sans-jp)', 'sans-serif'],
       },
       colors: {

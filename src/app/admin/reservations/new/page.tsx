@@ -12,6 +12,7 @@ import Icon from '@/components/ui/icons'
 import Button from '@/components/ui/Button'
 import { useStoreChange } from '@/hooks/useStoreChange'
 import { getReservationStore, RESERVATION_STORES } from '@/lib/reservation-store'
+import type { TrialBookingOption } from '@/lib/booking-trial'
 import TrainerBookingTimePicker from '@/components/TrainerBookingTimePicker'
 
 interface Client {
@@ -33,6 +34,10 @@ const DEFAULT_RESERVATION_DURATION = 60
 const STANDARD_RESERVATION_DURATIONS = [30, 60, 90, 120]
 const TRIAL_RESERVATION_DURATIONS = [20, 30, 40, 60, 90, 120]
 
+function trialOptionId(option: TrialBookingOption) {
+  return option.trialUserId ?? option.trialReceipt
+}
+
 function getStandardReservationDuration(duration: number) {
   return STANDARD_RESERVATION_DURATIONS.includes(duration) ? duration : DEFAULT_RESERVATION_DURATION
 }
@@ -49,6 +54,9 @@ function NewReservationContent() {
   const searchParams = useSearchParams()
   const trainerToken = searchParams?.get('trainerToken')
   const requestedStoreId = searchParams?.get('storeId')
+  const trialUserId = !trainerToken && searchParams.get('trialUserId')
+  const trialReceipt = !trainerToken && searchParams.get('trialReceipt')
+  const fromTrialList = Boolean(trialUserId || trialReceipt)
   const initialStartTime = searchParams?.get('startTime')
   const initialTrainerId = searchParams?.get('trainerId')
   const { currentStoreId } = useStoreChange()
@@ -70,6 +78,9 @@ function NewReservationContent() {
 
   const [clients, setClients] = useState<Client[]>([])
   const [loadingClients, setLoadingClients] = useState(true)
+  const [trialOptions, setTrialOptions] = useState<TrialBookingOption[] | null>(null)
+  const [trialOptionsFailed, setTrialOptionsFailed] = useState(false)
+  const [trialChoice, setTrialChoice] = useState('')
   const [trainers, setTrainers] = useState<Trainer[]>([])
   const [loadingTrainers, setLoadingTrainers] = useState(true)
   const [trainerInfo, setTrainerInfo] = useState<{ id: string, name: string, storeId: string } | null>(null)
@@ -82,7 +93,7 @@ function NewReservationContent() {
     calendarId: '', // Will be set based on user's store
     notes: '',
     isBlocked: false, // New field for blocked time
-    isTrial: false,   // New field for trial reservation
+    isTrial: fromTrialList,
     isGuest: false,   // New field for guest reservation
     isTraining: false, // New field for training reservation
     trialClientName: '', // For trial: manual client name input
@@ -172,13 +183,48 @@ function NewReservationContent() {
     return () => { cancelled = true }
   }, [session, trainerToken, formData.calendarId])
 
+  const trialStore = formData.isTrial && !trainerToken && session?.user?.role === 'ADMIN'
+    ? getReservationStore(formData.calendarId)?.id : null
+
+  useEffect(() => {
+    setTrialChoice('')
+    setTrialOptions(null)
+    setTrialOptionsFailed(false)
+    if (!trialStore) return
+    const controller = new AbortController()
+    const { signal } = controller
+    fetch(`/api/admin/reservations/trials?storeId=${trialStore}`, { signal, cache: 'no-store' })
+      .then(async response => {
+        if (!response.ok) throw new Error()
+        const { options } = await response.json()
+        if (!Array.isArray(options)) throw new Error()
+        if (signal.aborted) return
+        setTrialOptions(options)
+        if (fromTrialList && requestedStoreId === trialStore && Boolean(trialUserId) !== Boolean(trialReceipt)) {
+          const match = options.find((option: TrialBookingOption) => trialUserId
+            ? option.trialUserId === trialUserId : option.trialReceipt === trialReceipt)
+          if (match) setTrialChoice(trialOptionId(match))
+        }
+      })
+      .catch(() => {
+        if (!signal.aborted) {
+          setTrialOptionsFailed(true)
+          setTrialOptions([])
+        }
+      })
+    return () => controller.abort()
+  }, [trialStore, fromTrialList, requestedStoreId, trialUserId, trialReceipt])
+
+  const manualTrial = !fromTrialList && (!trialStore || trialOptions?.length === 0 || trialChoice === 'manual')
+  const selectedTrial = manualTrial ? undefined : trialOptions?.find(option => trialOptionId(option) === trialChoice)
+
   // Set default values based on user's store
   useEffect(() => {
     if (session?.user?.email && !trainerToken) {
       const userStoreId = selectedBookingStoreId || currentStoreId || (session.user.email === 'tandjgym@gmail.com' ? 'tandjgym@gmail.com' : 'tandjgym2goutenn@gmail.com')
       setFormData(prev => ({
         ...prev,
-        startTime: prev.startTime || getDefaultDateTime(),
+        startTime: prev.startTime || (fromTrialList ? '' : getDefaultDateTime()),
         clientId: prev.calendarId === userStoreId ? prev.clientId : '',
         calendarId: userStoreId
       }))
@@ -188,14 +234,14 @@ function NewReservationContent() {
         startTime: prev.startTime || getDefaultDateTime(),
         calendarId: selectedBookingStoreId || requestedStoreId || trainerInfo.storeId
       }))
-    } else {
+    } else if (!fromTrialList) {
       // Set default time even if no session
       setFormData(prev => ({
         ...prev,
         startTime: prev.startTime || getDefaultDateTime()
       }))
     }
-  }, [session, trainerInfo, currentStoreId, requestedStoreId, trainerToken, selectedBookingStoreId])
+  }, [session, trainerInfo, currentStoreId, requestedStoreId, trainerToken, selectedBookingStoreId, fromTrialList])
 
   // 担当者の所属と、予約場所の店舗は分けて扱う。
   useEffect(() => {
@@ -343,7 +389,7 @@ function NewReservationContent() {
     const store = getReservationStore(storeId)
     if (!store) return
     setSelectedBookingStoreId(store.id)
-    setFormData(prev => ({ ...prev, calendarId: store.id, clientId: '' }))
+    setFormData(prev => ({ ...prev, calendarId: store.id, clientId: '', trialClientName: '' }))
     setClients([])
     setLoadingClients(true)
     setDetectedTrainer(null)
@@ -354,6 +400,8 @@ function NewReservationContent() {
       window.dispatchEvent(new Event('storeChange'))
     }
     const params = new URLSearchParams(searchParams?.toString() || '')
+    params.delete('trialUserId')
+    params.delete('trialReceipt')
     params.set('storeId', store.id)
     router.replace(`/admin/reservations/new?${params.toString()}`, { scroll: false })
   }
@@ -503,9 +551,8 @@ function NewReservationContent() {
         }
       }
 
-      // For trial, validate trial client name
-      if (formData.isTrial && !formData.trialClientName.trim()) {
-        throw new Error('体験者名を入力してください')
+      if (formData.isTrial && !selectedTrial && (!manualTrial || !formData.trialClientName.trim())) {
+        throw new Error(manualTrial ? '体験者名を入力してください' : '体験者を選択してください')
       }
 
       // For guest, validate guest name
@@ -555,16 +602,16 @@ function NewReservationContent() {
           ...(formData.trainerId ? { trainerId: formData.trainerId } : {}),
         }
       } else if (formData.isTrial) {
-        // For trial reservation - use special clientId and include name in notes
-        const trialNotes = `[体験] ${formData.trialClientName}${formData.notes ? ` - ${formData.notes}` : ''}`
-
+        const name = selectedTrial?.name ?? formData.trialClientName.trim()
         requestData = {
           clientId: 'TRIAL',
           startTime: startDateTime.toISOString(),
           duration: formData.duration,
           calendarId: formData.calendarId,
-          notes: trialNotes,
-          title: `体験 - ${formData.trialClientName}`,
+          trialUserId: selectedTrial?.trialUserId,
+          trialReceipt: selectedTrial?.trialReceipt,
+          notes: selectedTrial ? formData.notes : `[体験] ${name}${formData.notes ? ` - ${formData.notes}` : ''}`,
+          title: `体験 - ${name}`,
           ...(formData.trainerId ? { trainerId: formData.trainerId } : {}),
         }
       } else if (formData.isGuest) {
@@ -684,6 +731,7 @@ function NewReservationContent() {
       ...prev,
       isBlocked: false,
       isTrial: type === 'trial',
+      startTime: prev.startTime || (type === 'trial' ? '' : getDefaultDateTime()),
       isGuest: type === 'guest',
       isTraining: type === 'training',
       clientId: '',
@@ -855,6 +903,7 @@ function NewReservationContent() {
 
                       setFormData(prev => ({
                         ...prev,
+                        startTime: prev.startTime || getDefaultDateTime(),
                         isBlocked: true,
                         isTrial: false,
                         isGuest: false,
@@ -1011,9 +1060,33 @@ function NewReservationContent() {
               </div>
             )}
 
-            {/* Trial Client Name - Manual text input for trial */}
-            {formData.isTrial && (
+            {formData.isTrial && fromTrialList && trialOptions && !selectedTrial && (
+              <p role="alert" className="text-sm text-red-700">店舗または体験者を確認できません。体験者一覧から開き直してください。</p>
+            )}
+            {trialStore && trialOptions?.length !== 0 && (
               <div>
+                <label htmlFor="trialChoice" className="block text-xs font-normal text-text-secondary mb-1">
+                  体験者 *
+                </label>
+                <select
+                  id="trialChoice"
+                  value={trialChoice}
+                  onChange={event => setTrialChoice(event.target.value)}
+                  required
+                  disabled={!trialOptions || loading || fromTrialList}
+                  className="w-full text-sm px-3 py-2 border border-border-strong rounded-lg focus:ring-2 focus:ring-brand-500 focus:border-brand-500"
+                >
+                  <option value="">{trialOptions ? '体験者を選択してください' : '読み込み中…'}</option>
+                  {trialOptions?.map(option => (
+                    <option key={trialOptionId(option)} value={trialOptionId(option)}>{option.label}</option>
+                  ))}
+                  <option value="manual">名前を手入力</option>
+                </select>
+              </div>
+            )}
+            {formData.isTrial && manualTrial && (
+              <div>
+                {trialOptionsFailed && <p role="alert" className="mb-1 text-xs text-red-700">体験者を読み込めません。手入力では体験日は連動しません。</p>}
                 <label htmlFor="trialClientName" className="block text-xs font-normal text-text-secondary mb-1">
                   体験者名 *
                 </label>
@@ -1233,7 +1306,7 @@ function NewReservationContent() {
               </Button>
               <Button
                 type="submit"
-                disabled={loading || !!success || (!!trainerToken && !formData.isBlocked && !formData.isTraining && !bookingTimeValid)}
+                disabled={loading || !!success || (fromTrialList && formData.isTrial && (!selectedTrial || !formData.startTime)) || (!!trainerToken && !formData.isBlocked && !formData.isTraining && !bookingTimeValid)}
                 className="flex-1 px-6 py-2.5 bg-brand-500 text-white rounded-lg hover:bg-brand-600 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
               >
                 {loading ? '保存中...' : '予約作成'}

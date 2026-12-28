@@ -1,7 +1,9 @@
 import { test, expect, type Page } from '@playwright/test'
-import { discountedMonthlyFee, monthlyPlanChangeSchema, recordedMonthlyPricing } from '../../src/lib/monthly-membership'
+import { contractStartDate, discountedMonthlyFee, manualPlanSchema, monthlyPlanChangeSchema, planFields, planSuggestions, readManualPlan, recordedMonthlyPricing } from '../../src/lib/monthly-membership'
 import { monthlyContract } from '../../src/lib/membership-ledger'
 import { applyCurrentMembership } from '../../src/lib/membership-utils'
+
+const MUSASHISAKAI_STORE_ID = '43296d78-13f3-4061-8d75-d38dfe907a5d'
 
 test.use({ timezoneId: 'Asia/Tokyo', serviceWorkers: 'block' })
 
@@ -46,25 +48,6 @@ test('explicit discount facts are validated and read from the billed contract, w
   expect(recordedMonthlyPricing({ ...row, monthly_fee: 25000 })).toBeNull()
 })
 
-async function contractFixture(page: Page) {
-  await page.clock.setFixedTime(new Date('2026-11-04T12:00:00+09:00'))
-  const writes: any[] = []
-  const payments = ['2026-10', '2026-11'].map(month => ({ month, plan: '月4回', expectedAmount: 25000, actualAmount: null, status: 'unpaid', paymentDate: null, targetDate: null, membershipStatus: 'active' }))
-  await page.route('**/api/**', async route => {
-    const path = new URL(route.request().url()).pathname
-    let result: any = { data: [] }
-    if (path === '/api/auth/session') result = { user: { id: 'admin-demo', role: 'ADMIN', email: 'tandjgym@gmail.com' }, expires: '2099-01-01' }
-    if (path === '/api/admin/members/contract-preview') result = { data: { id: 'contract-preview', full_name: '確認用 会員', plan: '月4回', monthly_fee: 25000, status: 'active' } }
-    if (path === '/api/admin/members/contract-preview/payments') result = { data: { payments } }
-    if (path === '/api/admin/members/contract-preview/monthly-plan') {
-      writes.push(route.request().postDataJSON())
-      result = { data: { success: true } }
-    }
-    await route.fulfill({ json: result })
-  })
-  return writes
-}
-
 test('returning members are directed to their existing contract before duplicate registration', async ({ page }) => {
   const writes: any[] = []
   await page.route('**/api/**', async route => {
@@ -88,80 +71,171 @@ test('returning members are directed to their existing contract before duplicate
   expect(writes[1].allowDuplicateName).toBe(true)
 })
 
-for (const width of [320, 1280]) {
-  test(`monthly discounts can be saved and reopened without changing legacy custom fees at ${width}px`, async ({ page }, testInfo) => {
-    await page.setViewportSize({ width, height: 900 })
-    const writes = await contractFixture(page)
-    let stored: any = null
-    await page.route('**/api/admin/members/contract-preview/payments', async route => {
-      await route.fulfill({ json: { data: { payments: [{ month: '2026-11', plan: '月4回', expectedAmount: stored?.monthlyFee ?? 26620, actualAmount: 26620, status: 'paid', paymentDate: '2026-11-03', membershipStatus: 'active', memo: '既存の入金メモ', pricing: stored?.pricing ?? null }] } } })
-    })
-    await page.route('**/api/admin/members/contract-preview/monthly-plan', async route => {
-      stored = route.request().postDataJSON()
-      writes.push(stored)
-      await route.fulfill({ json: { data: { success: true } } })
-    })
-    await page.goto('/admin/members/contract-preview/history')
-    await expect(page.getByText('月4回・10%引き', { exact: true })).toHaveCount(0)
-    await page.getByRole('button', { name: '編集', exact: true }).click()
-    const dialog = page.getByRole('dialog')
-    await expect(dialog.getByLabel('月額費用', { exact: true })).toHaveValue('26620')
-    await expect(dialog.getByLabel('割引を設定')).not.toBeChecked()
-    await dialog.getByLabel('割引を設定').check()
-    await expect(dialog.getByLabel('割引前の月額（円）')).toHaveValue('')
-    await dialog.getByLabel('割引率（%）').fill('10')
-    await expect(dialog.getByLabel('月額費用', { exact: true })).toHaveValue('26620')
-    await dialog.getByRole('button', { name: '保存', exact: true }).click()
-    await expect(dialog.getByRole('alert')).toContainText('割引前の月額')
-    expect(writes).toHaveLength(0)
-    await dialog.getByLabel('割引前の月額（円）').fill('26620')
-    await expect(dialog.getByLabel('月額費用', { exact: true })).toHaveValue('23958')
-    await dialog.screenshot({ path: testInfo.outputPath(`monthly-discount-form-${width}.png`) })
-    await dialog.getByRole('button', { name: '保存', exact: true }).click()
-    await expect(dialog).toHaveCount(0)
-    expect(writes[0]).toMatchObject({ monthlyFee: 23958, pricing: { baseMonthlyFee: 26620, discountPercent: 10 }, applyScope: 'continuing', memo: '既存の入金メモ', paymentDate: '2026-11-03' })
-    await expect(page.getByText('月4回・10%引き', { exact: true })).toBeVisible()
-    await expect(page.getByText('入金済み ¥26,620', { exact: true })).toBeVisible()
-    await page.screenshot({ path: testInfo.outputPath(`monthly-discount-history-${width}.png`), fullPage: true })
-    await page.getByRole('button', { name: '編集', exact: true }).click()
-    await expect(dialog.getByLabel('割引率（%）')).toHaveValue('10')
-    await expect(dialog.getByLabel('割引前の月額（円）')).toHaveValue('26620')
-    await dialog.getByLabel('割引を設定').uncheck()
-    await expect(dialog.getByLabel('月額費用', { exact: true })).toHaveValue('26620')
-    await dialog.getByRole('button', { name: '保存', exact: true }).click()
-    await expect(dialog).toHaveCount(0)
-    expect(writes[1]).toMatchObject({ monthlyFee: 26620, pricing: null })
-    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBeTruthy()
-  })
+test('manual plan labels keep the chosen count, arbitrary categories and exact fee', () => {
+  for (const count of ['2', '4', '6', '8']) {
+    const fields = { course: 'ダイエット（全12回）', count, category: '10%引き（紹介）' }
+    const plan = manualPlanSchema.parse(fields)
+    expect(readManualPlan(plan)).toEqual(fields)
+    expect(monthlyPlanChangeSchema.parse({ ...baseChange, plan, monthlyFee: 20301 }).monthlyFee).toBe(20301)
+  }
+  const fields = { course: 'パーソナル', count: '4', category: '通常' }
+  for (const course of ['', '体験プラン', '休会中', '未契約', '退会', '個別 月4回（通常）']) {
+    expect(manualPlanSchema.safeParse({ ...fields, course }).success).toBe(false)
+  }
+  for (const change of [{ count: '3' }, { count: '' }, { category: ' ' }]) {
+    expect(manualPlanSchema.safeParse({ ...fields, ...change }).success).toBe(false)
+  }
+  expect(planFields('月4回')).toEqual({ course: '', count: '4', category: '' })
+  expect(planFields('個別 月3回')).toEqual({ course: '個別 月3回', count: '', category: '' })
+})
 
-  test(`contract editing requires an explicit fee and records the selected scope at ${width}px`, async ({ page }, testInfo) => {
-    await page.setViewportSize({ width, height: 900 })
-    const writes = await contractFixture(page)
-    await page.goto('/admin/members/contract-preview/history')
-    await page.getByRole('row').filter({ hasText: '2026年11月' }).getByRole('button', { name: '編集' }).click()
-    const dialog = page.getByRole('dialog')
-    await expect(dialog.getByLabel('適用範囲')).toHaveValue('continuing')
-    await expect(dialog.getByLabel('月額費用')).toHaveValue('25000')
-    await dialog.getByLabel('月額費用').fill('')
-    await dialog.getByRole('button', { name: '保存', exact: true }).click()
+test('manual plan suggestions contain separate unique options and exclude freeform legacy records', () => {
+  const first = { plan: 'トレーニング 月4回（学生）', monthly_fee: 15123, user_id: 'private', memo: '非公開', full_name: '架空会員' }
+  const second = { plan: 'トレーニング 月8回（通常）', monthly_fee: 30000 }
+  expect(planSuggestions([first, first, second, { plan: '自由入力の旧プラン', monthly_fee: 44000 },
+    { plan: 'example@example.test 月4回（通常）', monthly_fee: 99999 }])).toEqual({
+    courses: ['トレーニング'], categories: ['学生', '通常'], fees: [15123, 30000],
+  })
+})
+
+test('manual plan starts on the registration day for a first mid-month contract and persists into the next month', () => {
+  const start_date = contractStartDate('2026-11', '2026-11-17')
+  expect(start_date).toBe('2026-11-17')
+  expect(contractStartDate('2026-12', '2026-11-17')).toBe('2026-12-01')
+  const history = [{ start_date, end_date: null, plan: '個別 月2回（通常）', monthly_fee: 12345, status: 'active' }]
+  expect(monthlyContract({}, history, '2026-10').amount).toBe(0)
+  expect(monthlyContract({}, history, '2026-11').amount).toBe(12345)
+  expect(monthlyContract({}, history, '2026-12').amount).toBe(12345)
+})
+
+const paid = {
+  month: '2026-11', plan: '月4回', expectedAmount: 23958, actualAmount: 23958, status: 'paid',
+  paymentDate: '2026-11-01', membershipStatus: 'active', memo: '既存の入金メモ',
+  pricing: { baseMonthlyFee: 26620, discountPercent: 10 },
+}
+
+async function contractFixture(page: Page, storeId: string, register = false) {
+  await page.clock.setFixedTime(new Date('2026-11-20T12:00:00+09:00'))
+  const writes: any[] = []
+  const initial = register ? {
+    month: '2026-11', plan: '未契約', expectedAmount: 0, actualAmount: null, status: 'n/a',
+    paymentDate: null, membershipStatus: 'active', memo: null, pricing: null,
+  } : paid
+  await page.route('**/api/**', async route => {
+    const path = new URL(route.request().url()).pathname
+    const stored = writes.slice().reverse().find(row => row.month === '2026-11')
+    const current = {
+      ...initial, storeId, ...(stored && { plan: stored.plan, membershipStatus: stored.status, expectedAmount: stored.monthlyFee, pricing: stored.pricing }),
+    }
+    const member = { id: 'contract-preview', fullName: '確認用 会員', plan: current.plan, storeId, monthlyFee: current.expectedAmount, status: current.membershipStatus }
+    let result: any = { data: [] }
+    if (path === '/api/auth/session') result = { user: { id: 'admin-demo', role: 'ADMIN', email: 'tandjgym@gmail.com' }, expires: '2099-01-01' }
+    if (path === '/api/admin/members/contract-preview') result = { data: { ...member, full_name: member.fullName, monthly_fee: member.monthlyFee, store_id: storeId } }
+    if (path === '/api/admin/members/contract-preview/payments') {
+      const scheduled = writes.filter(row => row.month > '2026-11').map(row => ({
+        ...initial, storeId, month: row.month, plan: row.plan, expectedAmount: row.monthlyFee, status: 'future',
+      }))
+      result = { data: {
+        member, payments: register ? [...scheduled, current] : [current, { ...paid, month: '2026-10', storeId: 'previous' }],
+        suggestions: {
+          [storeId]: { courses: ['基礎トレーニング'], categories: ['学生料金'], fees: [19999] },
+          previous: { courses: ['移籍前コース'], categories: ['移籍前区分'], fees: [8888] },
+        },
+      } }
+    }
+    if (path === '/api/admin/members/contract-preview/monthly-plan') {
+      writes.push(route.request().postDataJSON())
+      result = { data: { success: true } }
+    }
+    await route.fulfill({ json: result })
+  })
+  await page.goto('/admin/members/contract-preview/history' + (register ? '?register=1' : ''))
+  return writes
+}
+
+for (const [store, width] of [['sekimae', 320], [MUSASHISAKAI_STORE_ID, 390]] as const) {
+  test(`manual registration at ${width}px uses store suggestions without calculating fees`, async ({ page }, testInfo) => {
+    await page.setViewportSize({ width, height: 740 })
+    const writes = await contractFixture(page, store, true)
+    const dialog = page.getByRole('dialog', { name: '月額プラン登録' })
+    const amount = dialog.getByLabel('月額費用', { exact: true })
+    await expect(dialog).toBeVisible()
+    await expect(dialog.getByLabel('開始月')).toHaveValue('2026-11')
+    await expect(dialog.getByLabel('コース', { exact: true })).toHaveValue('')
+    await expect(dialog.getByLabel('料金区分', { exact: true })).toHaveValue('')
+    await expect(amount).toHaveValue('')
+    await dialog.getByRole('button', { name: 'コースの候補' }).click()
+    await expect(page.getByRole('button', { name: '移籍前コース' })).toHaveCount(0)
+    await page.getByRole('button', { name: '基礎トレーニング' }).click()
+    for (const count of ['2', '4', '6', '8']) await dialog.getByRole('button', { name: count + '回' }).click()
+    await dialog.getByRole('button', { name: '料金区分の候補' }).click()
+    await page.getByRole('button', { name: '学生料金' }).click()
+    await expect(amount).toHaveValue('')
+    await dialog.getByRole('button', { name: '保存' }).click()
     await expect(dialog.getByRole('alert')).toContainText('月額費用を入力')
     expect(writes).toHaveLength(0)
-    await dialog.getByLabel('プラン', { exact: true }).selectOption('月4回')
-    await dialog.getByLabel('月額費用').fill('26400')
-    await dialog.getByLabel('月額費用').blur()
-    await expect(dialog.getByRole('alert')).toHaveCount(0)
-    await dialog.screenshot({ path: testInfo.outputPath(`monthly-contract-${width}.png`) })
-    await dialog.getByRole('button', { name: '保存', exact: true }).click()
+    await dialog.getByRole('button', { name: '月額費用の候補' }).click()
+    await page.getByRole('button', { name: '19,999円' }).click()
+    await expect(amount).toHaveValue('19999')
+    await amount.fill('２０，３０１')
+    await dialog.getByLabel('料金区分', { exact: true }).fill('10%引き')
+    await dialog.getByLabel('コース', { exact: true }).fill('個別指導')
+    await dialog.getByLabel('開始月').fill('2026-12')
+    await expect(amount).toHaveValue('２０，３０１')
+    expect(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth)).toBeTruthy()
+    await expect(dialog.getByRole('button', { name: '保存' })).toBeInViewport()
+    await page.screenshot({ path: testInfo.outputPath(`registration-${width}.png`) })
+    await dialog.getByRole('button', { name: '保存' }).click()
+    await expect(page).toHaveURL(/\/admin\/members\/contract-preview\/edit$/)
+    expect(writes[0]).toMatchObject({ month: '2026-12', plan: '個別指導 月8回（10%引き）', monthlyFee: 20301, applyScope: 'continuing', pricing: null, preservePayment: true })
+    await page.goto('/admin/members/contract-preview/history?register=1')
+    await expect(page.getByRole('row').filter({ hasText: '2026年12月' })).toContainText(writes[0].plan)
     await expect(dialog).toHaveCount(0)
-    expect(writes[0]).toMatchObject({ month: '2026-11', plan: '月4回', monthlyFee: 26400, applyScope: 'continuing' })
-    await page.getByRole('row').filter({ hasText: '2026年10月' }).getByRole('button', { name: '編集' }).click()
-    await expect(dialog.getByLabel('適用範囲')).toHaveValue('month')
-    await dialog.getByLabel('月額費用').fill('0')
-    await dialog.getByRole('button', { name: '保存', exact: true }).click()
-    await expect(dialog).toHaveCount(0)
-    expect(writes[1]).toMatchObject({ month: '2026-10', monthlyFee: 0, applyScope: 'month' })
-    await page.getByRole('button', { name: 'プランを追加・復帰' }).click()
-    await expect(dialog.getByLabel('月額費用')).toHaveValue('25000')
-    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBeTruthy()
   })
 }
+
+test('editing, suspending and restoring contracts preserves payments and prior months', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 620 })
+  const writes = await contractFixture(page, MUSASHISAKAI_STORE_ID)
+  const dialog = page.getByRole('dialog', { name: '月額プランの設定' })
+  const edit = (month: string) => page.getByRole('row').filter({ hasText: month }).getByRole('button', { name: '編集' }).click()
+  async function save() {
+    await Promise.all([
+      page.waitForResponse(response => response.url().endsWith('/payments')),
+      dialog.getByRole('button', { name: '保存' }).click(),
+    ])
+    await expect(dialog).toHaveCount(0)
+  }
+  await edit('2026年10月')
+  await expect(dialog.getByRole('button', { name: '適用範囲' })).toHaveText('この月のみ')
+  await expect(dialog.getByLabel('月額費用', { exact: true })).toHaveValue('23958')
+  await expect(dialog.getByLabel('料金区分', { exact: true })).toHaveValue('10%引き')
+  await dialog.getByRole('button', { name: 'コースの候補' }).click()
+  await expect(page.getByRole('button', { name: '移籍前コース' })).toBeVisible()
+  await page.keyboard.press('Escape')
+  await save()
+  expect(writes[0]).toMatchObject({ plan: '月4回', month: '2026-10', pricing: paid.pricing, applyScope: 'month', preservePayment: true })
+  await edit('2026年11月')
+  await dialog.getByRole('button', { name: '在籍状態' }).click()
+  await page.getByRole('button', { name: '休会' }).click()
+  await save()
+  expect(writes[1]).toMatchObject({ plan: '休会', status: 'suspended', monthlyFee: 0, pricing: null, preservePayment: true })
+  await page.getByRole('button', { name: 'プランを追加・復帰' }).click()
+  await dialog.getByLabel('コース', { exact: true }).fill('個別')
+  await dialog.getByRole('button', { name: '6回' }).click()
+  await dialog.getByLabel('料金区分', { exact: true }).fill('復帰割')
+  await dialog.getByLabel('月額費用', { exact: true }).fill('21890')
+  await save()
+  expect(writes[2]).toMatchObject({ plan: '個別 月6回（復帰割）', status: 'active', monthlyFee: 21890, pricing: null, preservePayment: true })
+  await edit('2026年11月')
+  await expect(dialog.getByLabel('コース', { exact: true })).toHaveValue('個別')
+  await expect(dialog.getByLabel('料金区分', { exact: true })).toHaveValue('復帰割')
+  await expect(dialog.getByRole('button', { name: '6回', pressed: true })).toBeVisible()
+  await expect(dialog.getByLabel('月額費用', { exact: true })).toHaveValue('21890')
+  await dialog.getByText('入金日・メモ').click()
+  await expect(dialog.getByLabel('メモ（任意）')).toHaveValue(paid.memo)
+  await dialog.getByLabel('メモ（任意）').fill('確認済み')
+  await save()
+  expect(writes[3]).toMatchObject({ memo: '確認済み', paymentDate: '2026-11-01', preservePayment: false })
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBeTruthy()
+})
