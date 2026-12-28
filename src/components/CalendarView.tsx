@@ -7,7 +7,7 @@ import { useStoreChange } from '@/hooks/useStoreChange'
 import Icon from '@/components/ui/icons'
 import Button from '@/components/ui/Button'
 import { getReservationStore, RESERVATION_STORES } from '@/lib/reservation-store'
-import { reservationChipClass, RESERVATION_LEGEND_ORDER, RESERVATION_LEGEND_CLASSES, RESERVATION_LEGEND_LABELS } from '@/lib/reservation-colors'
+import { reservationChipClass, resolveReservationType, RESERVATION_LEGEND_ORDER, RESERVATION_LEGEND_CLASSES, RESERVATION_LEGEND_LABELS } from '@/lib/reservation-colors'
 import { calendarLabelLayout, CALENDAR_LABEL_FONT_SIZE, type CalendarLabelLayout } from '@/lib/calendar-label-layout'
 import { calendarMonthLayout, calendarVisibleBookings } from '@/lib/calendar-month-height'
 
@@ -185,6 +185,7 @@ export default function CalendarView({ onViewModeChange, onBackToMonth, trainerT
   // タイトルから苗字と回数を抽出（例：「東條成美1/6」→「東條1/6」）
   const formatReservationTitle = useCallback((title: string, plan?: string) => {
     if (!title) return ''
+    if (resolveReservationType({ title }) === 'trial') return '体験'
     const guestName = title.replace(/^ゲスト[\s\-－ー:：]*/, '').trim()
     if (guestName !== title && guestName) return guestName.replace(/\s+/g, ' ')
 
@@ -266,7 +267,7 @@ export default function CalendarView({ onViewModeChange, onBackToMonth, trainerT
 
         // Determine type based on title and client ID
         const isBlocked = reservation.client.id === 'blocked' || (reservation.title && reservation.title.includes('予約不可'))
-        const isTrial = reservation.title && reservation.title.includes('体験')
+        const isTrial = resolveReservationType(reservation) === 'trial'
         const isGuest = reservation.client.id === 'guest' || (reservation.title && reservation.title.includes('ゲスト')) || reservation.client.email === 'guest@system'
         const isTraining = reservation.client.id === 'training' || reservation.title === '研修'
 
@@ -617,11 +618,11 @@ export default function CalendarView({ onViewModeChange, onBackToMonth, trainerT
                 <div
                   key={event.id}
                   data-calendar-reservation
-                  className={`mx-px min-w-0 px-px !border-0 flex items-center justify-center overflow-hidden rounded-[2px] font-normal leading-none ${colorClass}`}
+                  className={`mx-px min-w-0 px-px !border-0 flex items-center justify-center overflow-hidden rounded-[3px] font-normal leading-none ${colorClass}`}
                   style={{ fontSize: label.fontSize }}
-                  title={`${getReservationStore(event.calendarId)?.name || ''} ${event.title} (${event.time})`}
+                  title={`${getReservationStore(event.calendarId)?.name || ''} ${resolveReservationType(event) === 'trial' ? '体験' : event.title} (${event.time})`}
                 >
-                  <span data-calendar-label-line className="block min-w-0 truncate text-center">{label.lines[0]}</span>
+                  <span data-calendar-label-line className="block min-w-0 overflow-hidden whitespace-nowrap text-clip text-center">{label.lines[0]}</span>
                 </div>
               )
             })}

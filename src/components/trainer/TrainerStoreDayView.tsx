@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation'
 import Button from '@/components/ui/Button'
 import Icon from '@/components/ui/icons'
 import { type BookingSlot } from '@/lib/booking-availability'
+import { trialDayTitle } from '@/lib/calendar-label-layout'
 import { getReservationStore } from '@/lib/reservation-store'
 
 type BusyEvent = { id: string; date: string; time: string; type: string; title: string; clientName?: string; clientFullName?: string }
@@ -77,7 +78,7 @@ export default function TrainerStoreDayView({ date, events, token, storeId, trai
       {dayEvents.length === 0 ? <p className="py-3 text-xs text-text-muted">予約はありません</p> : <div className="divide-y divide-border-subtle">
         {dayEvents.map(event => <div key={event.id} data-store-day-reservation className="grid grid-cols-[96px_minmax(0,1fr)] items-center gap-3 py-3 text-xs">
           <span className="tabular-nums text-text-secondary">{event.time.replace(' - ', '〜')}</span>
-          <span className="min-w-0 break-words text-sm text-text-primary">{event.type === 'blocked' ? '予約不可' : event.type === 'training' ? '研修' : event.clientFullName || event.clientName || event.title}</span>
+          <span className="min-w-0 break-words text-sm text-text-primary">{event.type === 'blocked' ? '予約不可' : event.type === 'training' ? '研修' : trialDayTitle(event) || event.clientFullName || event.clientName || event.title}</span>
         </div>)}
       </div>}
     </div>

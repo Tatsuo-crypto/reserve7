@@ -1,4 +1,17 @@
+import { resolveReservationType } from './reservation-colors'
+
 export const CALENDAR_LABEL_FONT_SIZE = 9.5
+
+// Most trials carry the name in the booking title. A linked client can also
+// supply it when the title is generic. Keep the original booking untouched.
+export function trialDayTitle(event: { title: string; clientFullName?: string }): string | undefined {
+  if (resolveReservationType(event) !== 'trial') return
+  const name = event.clientFullName?.trim()
+  if (name && !/^体験(予約)?$/.test(name) && /^体験(予約)?$/.test(event.title.trim())) {
+    return `体験（${name}）`
+  }
+  return event.title
+}
 
 export type CalendarLabelLayout = { fontSize: number; lines: [string] }
 

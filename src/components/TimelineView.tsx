@@ -6,6 +6,7 @@ import Icon from '@/components/ui/icons'
 import Button from '@/components/ui/Button'
 import ReservationStoreBadge from './ReservationStoreBadge'
 import { getReservationStore, RESERVATION_STORES } from '@/lib/reservation-store'
+import { trialDayTitle } from '@/lib/calendar-label-layout'
 import { reservationChipClass, RESERVATION_LEGEND_ORDER, RESERVATION_LEGEND_CLASSES, RESERVATION_LEGEND_LABELS } from '@/lib/reservation-colors'
 
 interface CalendarEvent {
@@ -15,6 +16,7 @@ interface CalendarEvent {
   time: string
   type: 'reservation' | 'blocked' | 'guest' | 'training'
   clientName?: string
+  clientFullName?: string
   plan?: string
   notes?: string
   trainerId?: string
@@ -693,7 +695,7 @@ export default function TimelineView({ selectedDate, events, shifts = [], templa
                           onClick={(e) => openEditFromEvent(e, event)}
                           title={`${getReservationStore(event.calendarId)?.name || ''} ${event.title} ${event.time}`}
                         >
-                          <div className="truncate font-normal leading-tight">{formatReservationTitle(event.title, event.plan)}</div>
+                          <div className="truncate font-normal leading-tight">{trialDayTitle(event) || formatReservationTitle(event.title, event.plan)}</div>
                         </div>
                       )
                     })}
@@ -787,7 +789,7 @@ export default function TimelineView({ selectedDate, events, shifts = [], templa
           >
             <div className="mb-5 rounded-2xl bg-surface-base p-4">
               <div className="text-xs font-normal text-text-muted">予約</div>
-              <h3 className="mt-1 text-sm font-semibold text-text-primary">{formatReservationTitle(choiceEvent.title, choiceEvent.plan)}</h3>
+              <h3 className="mt-1 text-sm font-semibold text-text-primary">{trialDayTitle(choiceEvent) || formatReservationTitle(choiceEvent.title, choiceEvent.plan)}</h3>
               <div className="mt-2 text-sm font-normal text-text-secondary">{formatSelectedDate(choiceEvent.date)}</div>
               <div className="mt-2"><ReservationStoreBadge calendarId={choiceEvent.calendarId} /></div>
               <div className="mt-1 text-lg font-normal text-text-primary">{choiceEvent.time}</div>
