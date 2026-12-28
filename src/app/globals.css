@@ -12,6 +12,7 @@
 /* Shared surfaces and typography apply to all member, trainer, and admin screens. */
 @layer base {
   html {
+    --font-noto-sans-jp: "Noto Sans JP Variable", "Hiragino Sans", "Yu Gothic", sans-serif;
     min-height: 100%;
     width: 100%;
     overflow-x: hidden;

@@ -4,12 +4,6 @@ const fs = require('node:fs')
 const assert = require('node:assert/strict')
 const { spawn } = require('node:child_process')
 
-// next/font loads this module as a fixture, so no web font is downloaded.
-module.exports = {
-  'https://fonts.googleapis.com/css2?family=Noto+Sans+JP:wght@400;600&display=swap':
-    '@font-face{font-family:"Noto Sans JP";src:local("Hiragino Sans"),local("Arial");font-weight:400 600;}',
-}
-
 const root = path.resolve(__dirname, '..')
 const out = path.resolve(root, '../outputs/acquisition-mobile-test')
 const baseURL = 'http://127.0.0.1:19167'
@@ -29,7 +23,7 @@ async function run() {
     cwd: root, stdio: ['ignore', 'pipe', 'inherit'],
     env: {
       PATH: process.env.PATH, HOME: process.env.HOME, TMPDIR: process.env.TMPDIR,
-      NEXT_TELEMETRY_DISABLED: '1', NEXT_FONT_GOOGLE_MOCKED_RESPONSES: __filename,
+      NEXT_TELEMETRY_DISABLED: '1',
       NEXTAUTH_URL: baseURL, NEXTAUTH_SECRET: 'fictional-mobile-test-only',
       NEXT_PUBLIC_SUPABASE_URL: 'http://127.0.0.1:9', SUPABASE_URL: 'http://127.0.0.1:9',
       NEXT_PUBLIC_SUPABASE_ANON_KEY: 'test-only', SUPABASE_SERVICE_ROLE_KEY: 'test-only',
