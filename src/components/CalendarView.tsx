@@ -473,7 +473,8 @@ export default function CalendarView({ onViewModeChange, onBackToMonth, trainerT
       if (context) {
         context.font = `400 ${CALENDAR_LABEL_FONT_SIZE}px ${gridStyle.fontFamily}`
         for (const event of events) {
-          const layout = calendarLabelLayout(formatReservationTitle(event.title, event.plan), labelWidth, value => context.measureText(value).width, event.type === 'guest')
+          const title = formatReservationTitle(event.title, event.plan)
+          const layout = calendarLabelLayout(title, labelWidth, value => context.measureText(value).width, event.type === 'guest' || title === '予約不可')
           layouts[event.id] = layout
           const heights = heightsByDate.get(event.date) || []
           heights.push(layout.height)
@@ -663,7 +664,7 @@ export default function CalendarView({ onViewModeChange, onBackToMonth, trainerT
                   style={{ fontSize: label.fontSize, height: label.height }}
                   title={`${getReservationStore(event.calendarId)?.name || ''} ${event.title} (${event.time})`}
                 >
-                  <span className="block max-w-full overflow-hidden text-center leading-[11px]">
+                  <span className={`block max-w-full overflow-hidden text-center leading-[11px] ${event.title === '予約不可' ? 'tracking-tight' : ''}`}>
                     {label.lines.map((line, index) => <span key={index} data-calendar-label-line className="block truncate">{line}</span>)}
                   </span>
                 </div>
