@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react'
 import type { BookingSlot } from '@/lib/booking-availability'
 import Icon from '@/components/ui/icons'
 import Button from '@/components/ui/Button'
+import BookingSelect from '@/components/BookingSelect'
 
 export default function TrainerBookingTimePicker({ token, storeId, trainerId, duration, value, onChange, onValidityChange }: {
   token: string
@@ -51,17 +52,16 @@ export default function TrainerBookingTimePicker({ token, storeId, trainerId, du
       <div>
         <label htmlFor="bookingDate" className="mb-1 block text-xs font-normal text-text-secondary">日付 *</label>
         <input id="bookingDate" type="date" value={date} required
-          onChange={event => onChange(event.target.value ? `${event.target.value}T${value.slice(11, 16) || '12:00'}` : '')}
-          className="w-full min-w-0 rounded-lg border border-border-strong px-2 py-2 text-sm focus:border-brand-500 focus:ring-2 focus:ring-brand-500" />
+          onChange={event => onChange(event.target.value ? `${event.target.value}T${value.slice(11, 16) || '10:00'}` : '')}
+          className="h-12 w-full min-w-0 rounded-lg border border-border-strong px-3 py-2.5 text-base focus:border-brand-500 focus:ring-2 focus:ring-brand-500" />
       </div>
       <div>
         <label htmlFor="startTime" className="mb-1 block text-xs font-normal text-text-secondary">空き時間 *</label>
-        <select id="startTime" required value={valid ? value : ''} disabled={!ready || !slots.length}
-          onChange={event => onChange(event.target.value)}
-          className="w-full min-w-0 rounded-lg border border-border-strong px-3 py-2 text-sm focus:border-brand-500 focus:ring-2 focus:ring-brand-500 disabled:opacity-60">
+        <BookingSelect id="startTime" required value={valid ? value : ''} disabled={!ready || !slots.length}
+          onChange={event => onChange(event.target.value)}>
           <option value="">{!date ? '日付を選択してください' : loading || (!error && result?.key !== key) ? '確認中...' : error ? '取得できませんでした' : slots.length ? '時間を選択してください' : 'この日は空き時間がありません'}</option>
           {slots.map(slot => <option key={slot.startTime} value={slot.localStart}>{slot.label}</option>)}
-        </select>
+        </BookingSelect>
       </div>
       {error && <div role="alert" className="flex items-center justify-between gap-2 text-xs text-red-600">
         <span>{error}</span>

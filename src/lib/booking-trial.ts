@@ -7,9 +7,14 @@ const choice = z.union([
   z.object({ trialReceipt: receipt, trialUserId: z.undefined() }),
 ])
 const applicant = z.object({ name: z.string().min(1), date: z.string().nullable(), receipt })
-const person = applicant.extend({ memberId: z.string().uuid(), receipt: receipt.nullable(), outcome: z.string().nullish() })
+const person = applicant.extend({
+  memberId: z.string().uuid(), receipt: receipt.nullable(), outcome: z.string().nullish(),
+  trialDate: z.string().nullish(), trialTime: z.string().nullish(), booked: z.boolean().optional(),
+})
 
-export type TrialBookingOption = z.infer<typeof choice> & { name: string; label: string }
+export type TrialBookingOption = z.infer<typeof choice> & {
+  name: string; label: string; trialDate?: string | null; trialTime?: string | null; booked?: boolean
+}
 
 async function trialPeople(storeId: string) {
   const { data, error } = await supabaseAdmin.rpc('trial_dates_for_store', { p_store: storeId, p_member: null })
@@ -38,7 +43,13 @@ export async function listTrialBookingOptions(storeId: string): Promise<TrialBoo
       const ref = 'memberId' in item ? item.receipt || item.memberId : item.receipt
       const suffix = names.get(name)! > 1 ? ` 末尾${ref.slice(-6)}` : ''
       const label = name + (date ? `（${date.slice(5).replace('-', '/')} 申込）` : '') + suffix
-      return 'memberId' in item ? { name, label, trialUserId: item.memberId } : { name, label, trialReceipt: item.receipt }
+      if (!('memberId' in item)) return { name, label, trialReceipt: item.receipt }
+      // date は申込日。既存予約を新しい予約の初期値には使わない。
+      return {
+        name, label, trialUserId: item.memberId, booked: item.booked,
+        trialDate: item.booked ? null : item.trialDate,
+        trialTime: item.booked ? null : item.trialTime,
+      }
     })
 }
 

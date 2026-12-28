@@ -10,6 +10,7 @@ import TrainerHeader from '@/components/trainer/TrainerHeader'
 import { getPlanRank } from '@/lib/utils/member'
 import Icon from '@/components/ui/icons'
 import Button from '@/components/ui/Button'
+import BookingSelect from '@/components/BookingSelect'
 import { useStoreChange } from '@/hooks/useStoreChange'
 import { getReservationStore, RESERVATION_STORES } from '@/lib/reservation-store'
 import type { TrialBookingOption } from '@/lib/booking-trial'
@@ -42,11 +43,41 @@ function getStandardReservationDuration(duration: number) {
   return STANDARD_RESERVATION_DURATIONS.includes(duration) ? duration : DEFAULT_RESERVATION_DURATION
 }
 
-// Helper function to get default datetime (today at 12:00)
+const DEFAULT_START_TIME = '10:00'
+
+// datetime-local は日本時間のまま渡す。端末のタイムゾーンで時刻を変換しない。
 function getDefaultDateTime() {
-  return `${new Date(Date.now() + 9 * 60 * 60 * 1000).toISOString().slice(0, 10)}T12:00`
+  return `${new Date(Date.now() + 9 * 60 * 60 * 1000).toISOString().slice(0, 10)}T${DEFAULT_START_TIME}`
 }
 
+function trialStart(option?: TrialBookingOption) {
+  return option?.trialDate ? `${option.trialDate}T${option.trialTime || DEFAULT_START_TIME}` : ''
+}
+
+function TrialStartFields({ value, onChange, disabled }: {
+  value: string; onChange: (value: string) => void; disabled: boolean
+}) {
+  // 日程未定でも時刻は選べる。両方が揃うまで予約やシフト照会には使わない。
+  const [partial, setPartial] = useState(['', DEFAULT_START_TIME])
+  const [date, time] = value ? value.split('T') : partial
+  const change = (day: string, clock: string) => {
+    setPartial([day, clock])
+    onChange(day && clock ? `${day}T${clock}` : '')
+  }
+  const field = 'block h-12 w-full min-w-0 rounded-lg border border-border-strong bg-surface-raised px-3 py-2.5 text-base tabular-nums focus:border-brand-500 focus:ring-2 focus:ring-brand-500'
+  return <>
+    <div className="col-span-2">
+      <label htmlFor="trialStartDate" className="mb-1 block text-xs text-text-secondary">体験日 *</label>
+      <input type="date" id="trialStartDate" value={date} required disabled={disabled}
+        onChange={event => change(event.target.value, time)} className={field} />
+    </div>
+    <div className="min-w-0">
+      <label htmlFor="startTime" className="mb-1 block text-xs text-text-secondary">開始時刻 *</label>
+      <input type="time" id="startTime" value={time} required disabled={disabled}
+        onChange={event => change(date, event.target.value)} className={field} />
+    </div>
+  </>
+}
 
 function NewReservationContent() {
   const { data: session, status } = useSession()
@@ -203,7 +234,11 @@ function NewReservationContent() {
         if (fromTrialList && requestedStoreId === trialStore && Boolean(trialUserId) !== Boolean(trialReceipt)) {
           const match = options.find((option: TrialBookingOption) => trialUserId
             ? option.trialUserId === trialUserId : option.trialReceipt === trialReceipt)
-          if (match) setTrialChoice(trialOptionId(match))
+          if (match && !match.booked) {
+            setTrialChoice(trialOptionId(match))
+            // リンクを開くまでに変更された場合は、最新の体験日時を優先する。
+            if (match.trialDate !== undefined) setFormData(prev => ({ ...prev, startTime: trialStart(match) }))
+          }
         }
       })
       .catch(() => {
@@ -224,7 +259,7 @@ function NewReservationContent() {
       const userStoreId = selectedBookingStoreId || currentStoreId || (session.user.email === 'tandjgym@gmail.com' ? 'tandjgym@gmail.com' : 'tandjgym2goutenn@gmail.com')
       setFormData(prev => ({
         ...prev,
-        startTime: prev.startTime || (fromTrialList ? '' : getDefaultDateTime()),
+        startTime: prev.startTime || (prev.isTrial ? '' : getDefaultDateTime()),
         clientId: prev.calendarId === userStoreId ? prev.clientId : '',
         calendarId: userStoreId
       }))
@@ -233,12 +268,6 @@ function NewReservationContent() {
         ...prev,
         startTime: prev.startTime || getDefaultDateTime(),
         calendarId: selectedBookingStoreId || requestedStoreId || trainerInfo.storeId
-      }))
-    } else if (!fromTrialList) {
-      // Set default time even if no session
-      setFormData(prev => ({
-        ...prev,
-        startTime: prev.startTime || getDefaultDateTime()
       }))
     }
   }, [session, trainerInfo, currentStoreId, requestedStoreId, trainerToken, selectedBookingStoreId, fromTrialList])
@@ -389,7 +418,10 @@ function NewReservationContent() {
     const store = getReservationStore(storeId)
     if (!store) return
     setSelectedBookingStoreId(store.id)
-    setFormData(prev => ({ ...prev, calendarId: store.id, clientId: '', trialClientName: '' }))
+    setFormData(prev => ({
+      ...prev, calendarId: store.id, clientId: '', trialClientName: '',
+      startTime: prev.isTrial && !trainerToken && (fromTrialList || !initialStartTime) ? '' : prev.startTime,
+    }))
     setClients([])
     setLoadingClients(true)
     setDetectedTrainer(null)
@@ -400,6 +432,7 @@ function NewReservationContent() {
       window.dispatchEvent(new Event('storeChange'))
     }
     const params = new URLSearchParams(searchParams?.toString() || '')
+    if (fromTrialList) params.delete('startTime')
     params.delete('trialUserId')
     params.delete('trialReceipt')
     params.set('storeId', store.id)
@@ -719,11 +752,11 @@ function NewReservationContent() {
     }
   }
 
-  // Generate datetime-local input default (today at 12:00)
-  const getDefaultDateTime = () => {
-    const now = new Date()
-    now.setHours(12, 0, 0, 0) // Set to 12:00 PM
-    return now.toISOString().slice(0, 16) // Format for datetime-local input
+  const chooseTrial = (id: string) => {
+    const option = trialOptions?.find(item => trialOptionId(item) === id)
+    setTrialChoice(id)
+    // カレンダーで明示的に選んだ枠は維持。別人の日時は引き継がない。
+    if (!initialStartTime) handleBookingStartChange(trialStart(option))
   }
 
   const handleReservationTypeChange = (type: 'client' | 'trial' | 'guest' | 'training') => {
@@ -1041,13 +1074,12 @@ function NewReservationContent() {
                     ⚠️ 登録されている会員が見つかりません
                   </div>
                 ) : (
-                  <select
+                  <BookingSelect
                     id="clientId"
                     name="clientId"
                     value={formData.clientId}
                     onChange={handleInputChange}
                     required
-                    className="w-full text-sm px-3 py-2 border border-border-strong rounded-lg focus:ring-2 focus:ring-brand-500 focus:border-brand-500"
                   >
                     <option value="">会員を選択してください</option>
                     {clients && clients.map(client => (
@@ -1055,7 +1087,7 @@ function NewReservationContent() {
                         {client.name} ({client.plan || 'プランなし'})
                       </option>
                     ))}
-                  </select>
+                  </BookingSelect>
                 )}
               </div>
             )}
@@ -1068,20 +1100,19 @@ function NewReservationContent() {
                 <label htmlFor="trialChoice" className="block text-xs font-normal text-text-secondary mb-1">
                   体験者 *
                 </label>
-                <select
+                <BookingSelect
                   id="trialChoice"
                   value={trialChoice}
-                  onChange={event => setTrialChoice(event.target.value)}
+                  onChange={event => chooseTrial(event.target.value)}
                   required
                   disabled={!trialOptions || loading || fromTrialList}
-                  className="w-full text-sm px-3 py-2 border border-border-strong rounded-lg focus:ring-2 focus:ring-brand-500 focus:border-brand-500"
                 >
                   <option value="">{trialOptions ? '体験者を選択してください' : '読み込み中…'}</option>
                   {trialOptions?.map(option => (
                     <option key={trialOptionId(option)} value={trialOptionId(option)}>{option.label}</option>
                   ))}
                   <option value="manual">名前を手入力</option>
-                </select>
+                </BookingSelect>
               </div>
             )}
             {formData.isTrial && manualTrial && (
@@ -1125,17 +1156,16 @@ function NewReservationContent() {
             {!formData.isTraining && (
               <div>
                 <label htmlFor="trainerId" className="mb-1 block text-xs font-normal text-text-secondary">担当トレーナー</label>
-                <select
+                <BookingSelect
                   id="trainerId"
                   name="trainerId"
                   value={formData.trainerId}
                   onChange={handleInputChange}
                   disabled={loadingTrainers}
-                  className="w-full rounded-lg border border-border-strong px-3 py-2 text-sm focus:border-brand-500 focus:ring-2 focus:ring-brand-500"
                 >
                   <option value="">{loadingTrainers ? '読み込み中...' : formData.isBlocked ? '指定なし' : trainerToken ? `自分（${trainerInfo?.name || ''}）` : detectedTrainer ? `自動（${detectedTrainer.name}）` : 'シフトから自動'}</option>
                   {trainers.map(trainer => <option key={trainer.id} value={trainer.id}>{trainer.full_name}</option>)}
-                </select>
+                </BookingSelect>
               </div>
             )}
 
@@ -1230,10 +1260,9 @@ function NewReservationContent() {
               <div className="space-y-2">
                 <div>
                   <label htmlFor="duration" className="mb-1 block text-xs font-normal text-text-secondary">時間 *</label>
-                  <select id="duration" value={formData.duration} onChange={event => setFormData(prev => ({ ...prev, duration: Number(event.target.value) }))}
-                    className="w-full min-w-0 rounded-lg border border-border-strong px-2 py-2 text-sm focus:border-brand-500 focus:ring-2 focus:ring-brand-500" required>
+                  <BookingSelect id="duration" value={formData.duration} onChange={event => setFormData(prev => ({ ...prev, duration: Number(event.target.value) }))} required>
                     {STANDARD_RESERVATION_DURATIONS.map(minutes => <option key={minutes} value={minutes}>{minutes}分</option>)}
-                  </select>
+                  </BookingSelect>
                 </div>
                 <TrainerBookingTimePicker token={trainerToken} storeId={formData.calendarId} trainerId={formData.trainerId || trainerInfo?.id || ''}
                   duration={formData.duration} value={formData.startTime} onChange={handleBookingStartChange} onValidityChange={setBookingTimeValid} />
@@ -1241,39 +1270,43 @@ function NewReservationContent() {
             ) : (
               // Regular reservation: datetime-local + duration stacked (datetime-localはネイティブUIの最小幅が広く、
               // 横並びのgridに入れると枠が被って表示されることがあるため縦積みにする)
-              <div className="space-y-2">
-                <div>
-                  <label htmlFor="startTime" className="block text-xs font-normal text-text-secondary mb-1">
-                    開始日時 *
-                  </label>
-                  <input
-                    type="datetime-local"
-                    id="startTime"
-                    value={formData.startTime}
-                    onChange={(e) => setFormData({ ...formData, startTime: e.target.value })}
-                    className="w-full min-w-0 text-sm px-2 py-2 border border-border-strong rounded-lg focus:ring-2 focus:ring-brand-500 focus:border-transparent"
-                    required
-                  />
-                </div>
+              <div className={formData.isTrial ? 'grid grid-cols-2 gap-2' : 'space-y-2'}>
+                {formData.isTrial ? (
+                  <TrialStartFields key={`${trialStore}:${trialChoice}`} value={formData.startTime}
+                    disabled={fromTrialList && !selectedTrial} onChange={handleBookingStartChange} />
+                ) : (
+                  <div>
+                    <label htmlFor="startTime" className="block text-xs font-normal text-text-secondary mb-1">
+                      開始日時 *
+                    </label>
+                    <input
+                      type="datetime-local"
+                      id="startTime"
+                      value={formData.startTime}
+                      onChange={(e) => setFormData({ ...formData, startTime: e.target.value })}
+                      className="h-12 w-full min-w-0 text-base px-3 py-2.5 border border-border-strong rounded-lg focus:ring-2 focus:ring-brand-500 focus:border-transparent"
+                      required
+                    />
+                  </div>
+                )}
                 <div>
                   <label htmlFor="duration" className="block text-xs font-normal text-text-secondary mb-1">
-                    時間 *
+                    {formData.isTrial ? '所要時間' : '時間'} *
                   </label>
-                  <select
+                  <BookingSelect
                     id="duration"
                     value={formData.duration}
                     onChange={(e) => setFormData({ ...formData, duration: parseInt(e.target.value) })}
-                    className="w-full min-w-0 text-sm px-2 py-2 border border-border-strong rounded-lg focus:ring-2 focus:ring-brand-500 focus:border-transparent"
                     required
                   >
                     {(formData.isTrial ? TRIAL_RESERVATION_DURATIONS : STANDARD_RESERVATION_DURATIONS).map(minutes => (
                       <option key={minutes} value={minutes}>{minutes}分</option>
                     ))}
-                  </select>
-                  {trialEndPreview && (
-                    <p className="mt-1 text-xs text-text-secondary" role="status">終了予定 {trialEndPreview}</p>
-                  )}
+                  </BookingSelect>
                 </div>
+                {trialEndPreview && (
+                  <p className="col-span-2 text-xs text-text-secondary" role="status">終了予定 {trialEndPreview}</p>
+                )}
               </div>
             )}
 
@@ -1306,7 +1339,7 @@ function NewReservationContent() {
               </Button>
               <Button
                 type="submit"
-                disabled={loading || !!success || (fromTrialList && formData.isTrial && (!selectedTrial || !formData.startTime)) || (!!trainerToken && !formData.isBlocked && !formData.isTraining && !bookingTimeValid)}
+                disabled={loading || !!success || (formData.isTrial && (!formData.startTime || (fromTrialList && !selectedTrial))) || (!!trainerToken && !formData.isBlocked && !formData.isTraining && !bookingTimeValid)}
                 className="flex-1 px-6 py-2.5 bg-brand-500 text-white rounded-lg hover:bg-brand-600 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
               >
                 {loading ? '保存中...' : '予約作成'}

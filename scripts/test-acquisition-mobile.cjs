@@ -14,7 +14,7 @@ const shops = [
 ]
 
 async function run() {
-  const { chromium } = require('@playwright/test')
+  const { chromium, webkit } = require('@playwright/test')
   for (const file of ['.env', '.env.local', '.env.development', '.env.development.local']) {
     assert(!fs.existsSync(path.join(root, file)), 'Use an isolated checkout without environment files')
   }
@@ -43,7 +43,8 @@ async function run() {
         if (/Ready in/.test(String(data))) { clearTimeout(timer); resolve() }
       })
     })
-    browser = await chromium.launch({ args: ['--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1', '--disable-background-networking'] })
+    browser = process.argv.includes('--webkit') ? await webkit.launch() :
+      await chromium.launch({ args: ['--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1', '--disable-background-networking'] })
     for (const viewport of [{ width: 390, height: 844 }, { width: 320, height: 568 }]) {
       const context = await browser.newContext({ baseURL, viewport, isMobile: true, hasTouch: true, locale: 'ja-JP', timezoneId: 'Asia/Tokyo', serviceWorkers: 'block' })
       const state = await mockApi(context)
@@ -71,11 +72,11 @@ async function mockApi(context) {
       case 'GET /api/admin/diet-updates': return { unreadCount: 0, unreadMemberIds: [] }
       case 'GET /api/admin/stores':
       case 'GET /api/admin/stores/options': return { stores }
-      case 'GET /api/admin/trainers': return { trainers: [] }
+      case 'GET /api/admin/trainers': return { trainers: [{ id: id(80), full_name: '確認担当', status: 'active', store_id: shops[0].id }] }
       case 'GET /api/shifts': return { shifts: [] }
       case 'GET /api/admin/reservations/trials':
         if (!state.jump) return { options: shops.filter(shop => shop.id === storeId).map(shop =>
-          ({ name: shop.applicant, label: shop.applicant, trialUserId: shop.member })) }
+          ({ name: shop.applicant, label: shop.applicant, trialUserId: shop.member, ...state.dates[shop.member] })) }
         assert.equal(storeId, state.jump.storeId)
         return { options: [
           { name: '架空 同名', label: '架空 同名 末尾S-111', trialUserId: id(15) },
@@ -222,10 +223,14 @@ async function checkMobile(page, state, width) {
     await list.getByRole('link').filter({ hasText: key === id(15) ? /^日程未定$/ : 'S-222' }).click()
     await expect(page.locator('#bookingStore')).toHaveValue(state.jump.storeId)
     await expect(page.locator('#trialChoice')).toHaveValue(key)
-    await expect(page.locator('#startTime')).toHaveValue('')
+    await expect(page.locator('#trialStartDate')).toHaveValue('')
+    await expect(page.locator('#startTime')).toHaveValue('10:00')
     await expect(page.getByRole('button', { name: '予約作成' })).toBeDisabled()
     await shoot(key === id(15) ? 'book-person' : 'book-receipt', page.locator('#trialChoice'))
-    await page.locator('#startTime').fill('2026-12-29T11:00')
+    await page.locator('#startTime').fill('11:00')
+    await expect(page.getByRole('button', { name: '予約作成' })).toBeDisabled()
+    await page.locator('#trialStartDate').fill('2026-12-29')
+    await expect(page.locator('#startTime')).toHaveValue('11:00')
     await expect(page.getByRole('button', { name: '予約作成' })).toBeEnabled()
   }
   await page.goto('/admin/members')
@@ -238,7 +243,8 @@ async function checkMobile(page, state, width) {
   state.jump = null
   await page.context().clearCookies()
   for (const shop of shops) {
-    state.dates[shop.member] = { trialDate: '2027-01-03', trialTime: '10:45', booked: false }
+    const time = shop.key === 'musashisakai' ? '10:00' : '10:45'
+    state.dates[shop.member] = { trialDate: '2027-01-07', trialTime: time, booked: false }
     await page.goto('/admin/members/new')
     await expect(receipt).toBeVisible()
     await fullName.fill('手入力')
@@ -265,14 +271,14 @@ async function checkMobile(page, state, width) {
     assert.equal(created.plan, null)
     const day = page.locator('input[name="trialDate"]')
     const booking = page.getByRole('link', { name: '予約を登録' })
-    const when = page.locator('time[datetime="2027-01-03T10:45:00+09:00"]')
-    await expect(when).toHaveText('1/3（日） 10:45')
+    const when = page.locator('time[datetime="2027-01-07T' + time + ':00+09:00"]')
+    await expect(when).toHaveText('1/7（木） ' + time)
     await expect(booking).toBeVisible()
     const link = new URL(await booking.getAttribute('href'), baseURL)
     assert.equal(link.pathname, '/admin/reservations/new')
     assert.equal(link.searchParams.get('storeId'), shop.id)
     assert.equal(link.searchParams.get('trialUserId'), shop.member)
-    assert.equal(link.searchParams.get('startTime'), '2027-01-03T10:45')
+    assert.equal(link.searchParams.get('startTime'), '2027-01-07T' + time)
     await expect(day).toHaveCount(0)
     await shoot('verified-' + shop.key, when)
     await page.context().addCookies([{ name: 'admin_store_preference', value: shop.id, url: baseURL }])
@@ -280,7 +286,33 @@ async function checkMobile(page, state, width) {
     await booking.click()
     await expect(page.locator('#bookingStore')).toHaveValue(shop.id)
     await expect(page.locator('#trialChoice')).toHaveValue(shop.member)
-    await expect(page.locator('#startTime')).toHaveValue('2027-01-03T10:45')
+    const trialDay = page.locator('#trialStartDate')
+    const clock = page.locator('#startTime')
+    await expect(trialDay).toHaveValue('2027-01-07')
+    await expect(clock).toHaveValue(time)
+    await expect(page.locator('#duration')).toHaveValue('60')
+    await page.locator('#trainerId').selectOption(id(80))
+    await expect(page.getByRole('button', { name: '予約作成' })).toBeEnabled()
+    await expect(page.getByText(/終了予定/)).toContainText(time.replace('10:', '11:'))
+    for (const field of [trialDay, clock, page.locator('#duration'), page.locator('#trialChoice'), page.locator('#trainerId')]) {
+      const box = await field.boundingBox()
+      assert(box.height >= 44 && box.width >= 120 && box.x + box.width <= width)
+    }
+    await shoot('timed-booking-' + shop.key, trialDay)
+    await page.goto('/admin/reservations/new')
+    await expect(clock).toHaveValue('2026-12-29T10:00')
+    await page.getByText('体験', { exact: true }).click()
+    await page.locator('#trialChoice').selectOption(shop.member)
+    await expect(trialDay).toHaveValue('2027-01-07')
+    await expect(clock).toHaveValue(time)
+    await page.locator('#trialChoice').selectOption('manual')
+    await expect(trialDay).toHaveValue('')
+    await expect(clock).toHaveValue('10:00')
+    await page.goto('/admin/reservations/new?startTime=2027-01-09T14%3A15')
+    await page.getByText('体験', { exact: true }).click()
+    await page.locator('#trialChoice').selectOption(shop.member)
+    await expect(trialDay).toHaveValue('2027-01-09')
+    await expect(clock).toHaveValue('14:15')
     await page.context().clearCookies()
     await page.goto('/admin/members/' + shop.member + '/edit')
     await page.getByRole('button', { name: /体験日/ }).click()
@@ -291,8 +323,14 @@ async function checkMobile(page, state, width) {
     await expect(when).toHaveCount(0)
     await expect(booking).toBeVisible()
     await expect(booking).not.toHaveAttribute('href', /startTime/)
+    await page.context().addCookies([{ name: 'admin_store_preference', value: shop.id, url: baseURL }])
+    await booking.click()
+    await expect(page.locator('#trialChoice')).toHaveValue(shop.member)
+    await expect(trialDay).toHaveValue('2027-01-04')
+    await expect(clock).toHaveValue('10:00')
+    await page.context().clearCookies()
     state.dates[shop.member] = { trialDate: '2027-01-06', trialTime: '11:30', booked: true }
-    await page.reload()
+    await page.goto('/admin/members/' + shop.member + '/edit')
     await expect(page.getByText('予約済み', { exact: true })).toBeVisible()
     await expect(booking).toHaveCount(0)
     await expect(page.getByRole('group', { name: 'カウンセリング' }).getByRole('button')).toHaveCount(5)

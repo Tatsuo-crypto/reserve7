@@ -211,6 +211,17 @@ test('members show undated, today and future unfinished trials while the picker 
   expect((await list()).trials).toBeNull()
 })
 
+test('trial suggestions use the verified schedule, not the application date or a previous booking', async () => {
+  const f = fixture()
+  Object.assign(f.trialPeople[0], { trialDate: '2027-01-07', trialTime: '10:00', booked: false })
+  Object.assign(f.trialPeople[1], { trialDate: '2027-01-08', trialTime: '16:45', booked: true })
+  const response = await f.trials.GET(new NextRequest(`http://test/api/admin/reservations/trials?storeId=${one.id}`))
+  const { options } = await response.json()
+  expect(options[0]).not.toHaveProperty('trialDate')
+  expect(options[1]).toMatchObject({ trialUserId: f.trialPeople[0].memberId, trialDate: '2027-01-07', trialTime: '10:00' })
+  expect(options[2]).toMatchObject({ booked: true, trialDate: null, trialTime: null })
+})
+
 test('trial options and reservations use the selected store, verified identity and optional receipt', async () => {
   const f = fixture()
   const options = (storeId: string) => f.trials.GET(new NextRequest(`http://test/api/admin/reservations/trials?storeId=${storeId}`))
