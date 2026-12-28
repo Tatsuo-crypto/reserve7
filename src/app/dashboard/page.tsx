@@ -78,7 +78,7 @@ const AdminDashboard = () => {
 
   return (
     <div className="animate-fadeIn">
-      <div className="max-w-5xl mx-auto space-y-6">
+      <div className={`max-w-5xl mx-auto space-y-6 ${activeTab === 'home' ? '-mt-4' : 'pt-3 sm:pt-8'}`}>
         
         {/* DIET TAB */}
         {activeTab === 'diet' && (
@@ -118,7 +118,7 @@ const AdminDashboard = () => {
 
         {/* HOME / RESERVATION TAB */}
         {activeTab === 'home' && (
-          <div className="animate-slideUp -mt-4 sm:-mt-2">
+          <div className="animate-slideUp">
             {/* 月表示/タイムライン表示それぞれが自前で角丸・枠線を持つため、
                 ここではoverflow-hiddenを付けない(付けるとposition:stickyなヘッダーが機能しなくなる) */}
             <CalendarView key={searchParams.get('_t') || 'initial'} />
@@ -163,7 +163,7 @@ export default function DashboardPage() {
 
   return (
     <ConsentGate subjectType="admin" subjectId={session.user.role === 'ADMIN' ? session.user.id : null}>
-    <div className="max-w-7xl mx-auto px-2 sm:px-6 lg:px-8 py-3 sm:py-8">
+    <div className="max-w-7xl mx-auto px-2 sm:px-6 lg:px-8 pb-3 sm:pb-8">
       <Suspense fallback={null}>
         {session.user.role === 'ADMIN' ? <AdminDashboard /> : <div className="text-center py-20 font-normal">アクセス権限がありません</div>}
       </Suspense>

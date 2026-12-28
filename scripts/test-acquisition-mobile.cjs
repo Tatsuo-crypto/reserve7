@@ -104,6 +104,7 @@ async function mockApi(context) {
         assert.equal(body.storeId, shops.find(shop => shop.member === body.memberId).id)
         assert.equal(state.dates[body.memberId].booked, false)
         state.dates[body.memberId].trialDate = body.trialDate
+        state.dates[body.memberId].trialTime = null
         return { success: true }
       case 'PATCH /api/admin/marketing/receipts':
         assert.equal(body.previous, state.outcomes[body.memberId] ?? null)
@@ -234,7 +235,7 @@ async function checkMobile(page, state, width) {
   state.jump = null
   await page.context().clearCookies()
   for (const shop of shops) {
-    state.dates[shop.member] = { trialDate: null, booked: false }
+    state.dates[shop.member] = { trialDate: '2027-01-03', trialTime: '10:45', booked: false }
     await page.goto('/admin/members/new')
     await expect(receipt).toBeVisible()
     await fullName.fill('手入力')
@@ -261,8 +262,11 @@ async function checkMobile(page, state, width) {
     assert.equal(created.plan, null)
     const day = page.locator('input[name="trialDate"]')
     await expect(day).toBeEditable()
+    await expect(page.locator('time[datetime="10:45"]')).toBeVisible()
+    await shoot('verified-' + shop.key, day)
     await day.fill('2027-01-04')
     await expect.poll(() => state.dates[shop.member].trialDate).toBe('2027-01-04')
+    await expect(page.locator('time[datetime="10:45"]')).toHaveCount(0)
     state.dates[shop.member] = { trialDate: '2027-01-06', trialTime: '11:30', booked: true }
     await page.reload()
     await expect(page.getByRole('group', { name: 'カウンセリング' }).getByRole('button')).toHaveCount(6)

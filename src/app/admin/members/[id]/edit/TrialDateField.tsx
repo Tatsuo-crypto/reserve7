@@ -48,7 +48,7 @@ export default function TrialDateField({ memberId, storeId, details, onSaving }:
         await mutate()
         setMessage('予約状況が変わったため、手入力は保存していません。')
       } else if (response.ok) {
-        await mutate(current => current ? { ...current, trialDate } : current, { revalidate: false })
+        await mutate(current => current ? { ...current, trialDate, trialTime: null } : current, { revalidate: false })
       } else {
         throw new Error()
       }
@@ -88,6 +88,9 @@ export default function TrialDateField({ memberId, storeId, details, onSaving }:
           <input id="trialDate" name="trialDate" type="date" value={value ?? ''} disabled={disabled}
             onChange={event => { if (event.currentTarget.validity.valid) void save(event.currentTarget.value || null) }}
             className="h-12 min-w-0 flex-1 rounded-lg border border-border-strong px-3 text-base focus:ring-2 focus:ring-brand-500" />
+          {value && trial.trialTime && saving === undefined && (
+            <time className="shrink-0 font-medium tabular-nums" dateTime={trial.trialTime}>{trial.trialTime}</time>
+          )}
           {value && <button type="button" aria-label="体験日をクリア" disabled={disabled} onClick={() => void save(null)}
             className="min-h-11 shrink-0 px-2 text-sm text-brand-600">クリア</button>}
         </div>

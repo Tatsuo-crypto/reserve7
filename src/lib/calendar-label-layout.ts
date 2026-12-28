@@ -1,30 +1,19 @@
 export const CALENDAR_LABEL_FONT_SIZE = 9.5
-export const CALENDAR_LABEL_LINE_HEIGHT = 11
-export const CALENDAR_LABEL_MIN_HEIGHT = 15
 
-export type CalendarLabelLayout = { fontSize: number; lines: string[]; height: number }
+export type CalendarLabelLayout = { fontSize: number; lines: [string] }
 
-export function calendarLabelLayout(text: string, width: number, measure: (value: string) => number, singleLine = false): CalendarLabelLayout {
-  text = text.replace(/\s+/g, ' ').trim()
-  const available = Math.max(1, width - 0.05)
-  if (singleLine || measure(text) <= available) {
-    return { fontSize: CALENDAR_LABEL_FONT_SIZE, lines: [text], height: CALENDAR_LABEL_MIN_HEIGHT }
-  }
-
-  const numbered = text.match(/^(.+?)(\d+\/\d+)$/)
-  const parts = numbered ? [numbered[1], numbered[2]] : [text]
-  const lines: string[] = []
-  for (const part of parts) {
-    let line = ''
-    for (const character of Array.from(part)) {
-      if (line && measure(line + character) > available) {
-        lines.push(line)
-        line = character
-      } else {
-        line += character
-      }
-    }
-    if (line) lines.push(line)
-  }
-  return { fontSize: CALENDAR_LABEL_FONT_SIZE, lines, height: Math.max(CALENDAR_LABEL_MIN_HEIGHT, lines.length * CALENDAR_LABEL_LINE_HEIGHT + 2) }
+// Measure at the normal font size. A long label must never take a second slot.
+export function calendarLabelLayout(
+  text: string,
+  width: number,
+  measure: (value: string) => number,
+  maxFontSize = CALENDAR_LABEL_FONT_SIZE,
+): CalendarLabelLayout {
+  const title = text.replace(/\s+/g, ' ').trim()
+  // Narrow cells can lose up to half a pixel per glyph when a browser
+  // rounds the advance at the final (smaller) font size.
+  const inset = width < 42 ? Math.min(4, Array.from(title).length / 2) : 1
+  const fitted = CALENDAR_LABEL_FONT_SIZE * (width - inset) / Math.max(1, measure(title))
+  const fontSize = Math.max(6, Math.min(maxFontSize, Math.floor(fitted * 10) / 10))
+  return { fontSize, lines: [title] }
 }

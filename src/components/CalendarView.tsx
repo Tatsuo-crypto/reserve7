@@ -8,19 +8,8 @@ import Icon from '@/components/ui/icons'
 import Button from '@/components/ui/Button'
 import { getReservationStore, RESERVATION_STORES } from '@/lib/reservation-store'
 import { reservationChipClass, RESERVATION_LEGEND_ORDER, RESERVATION_LEGEND_CLASSES, RESERVATION_LEGEND_LABELS } from '@/lib/reservation-colors'
-import { calendarLabelLayout, CALENDAR_LABEL_FONT_SIZE, CALENDAR_LABEL_MIN_HEIGHT, type CalendarLabelLayout } from '@/lib/calendar-label-layout'
-import { calendarDayHeight, calendarWeekHeights, calendarVisibleBookings } from '@/lib/calendar-month-height'
-
-// Show up to five bookings without stretching the month beyond the viewport.
-const CELL_PADDING_Y = 4   // p-[2px] の上下
-const DAY_NUMBER_H = 16
-const CHIP_H = CALENDAR_LABEL_MIN_HEIGHT
-const CHIP_GAP = 1
-const MAX_VISIBLE_CHIPS = 5
-const OVERFLOW_LABEL_H = 13
-
-const rowHeightForChips = (chips: number, chipHeight = CHIP_H) =>
-  CELL_PADDING_Y + DAY_NUMBER_H + chips * chipHeight + (chips - 1) * CHIP_GAP
+import { calendarLabelLayout, CALENDAR_LABEL_FONT_SIZE, type CalendarLabelLayout } from '@/lib/calendar-label-layout'
+import { calendarMonthLayout, calendarVisibleBookings } from '@/lib/calendar-month-height'
 
 interface Reservation {
   id: string
@@ -177,10 +166,8 @@ export default function CalendarView({ onViewModeChange, onBackToMonth, trainerT
   // Allocate the viewport to the whole month, not the busiest day repeated for every week.
   const gridRef = useRef<HTMLDivElement>(null)
   const legendRef = useRef<HTMLDivElement>(null)
-  const [gridHeight, setGridHeight] = useState<number | null>(null)
-  const [rowHeights, setRowHeights] = useState<number[] | null>(null)
+  const [monthLayout, setMonthLayout] = useState(() => calendarMonthLayout(450, 5))
   const [labelLayouts, setLabelLayouts] = useState<Record<string, CalendarLabelLayout>>({})
-  const [minimumRowHeight, setMinimumRowHeight] = useState(rowHeightForChips(MAX_VISIBLE_CHIPS) + CHIP_GAP + OVERFLOW_LABEL_H)
 
   const lastFetchRef = useRef<{ key: string, at: number } | null>(null)
   const lastAvailabilityFetchRef = useRef<string | null>(null)
@@ -444,13 +431,7 @@ export default function CalendarView({ onViewModeChange, onBackToMonth, trainerT
     return Math.ceil((getFirstDayOfMonth(currentDate) + getDaysInMonth(currentDate)) / 7)
   }, [currentDate, getFirstDayOfMonth, getDaysInMonth])
 
-  /**
-   * BF-1: グリッドの高さと、1マスに入るチップ数を実測して決める。
-   *
-   * 「ビューポートの高さ - グリッド上端の位置 - 凡例の高さ - 下部ナビの高さ」が使える高さ。
-   * 下部ナビは fixed のためレイアウト上の高さを持たず、放っておくと凡例がナビの裏に隠れる
-   * (オーナー指摘: 凡例が予約ボタンに被る)。data-bottom-nav を実測して必ず避ける。
-   */
+  // Measure the space above the floating navigation once for the entire month.
   useLayoutEffect(() => {
     const BREATHING = 6
     let cancelled = false
@@ -464,32 +445,6 @@ export default function CalendarView({ onViewModeChange, onBackToMonth, trainerT
       const gridWidth = grid.getBoundingClientRect().width
       previousWidth = gridWidth
       const cellWidth = (gridWidth - parseFloat(gridStyle.borderLeftWidth)) / 7
-      // Keep identical type sizes while retaining a small gap inside each label.
-      const labelWidth = cellWidth - 1 - 4
-      const canvas = document.createElement('canvas')
-      const context = canvas.getContext('2d')
-      const layouts: Record<string, CalendarLabelLayout> = {}
-      const heightsByDate = new Map<string, number[]>()
-      if (context) {
-        context.font = `400 ${CALENDAR_LABEL_FONT_SIZE}px ${gridStyle.fontFamily}`
-        for (const event of events) {
-          const title = formatReservationTitle(event.title, event.plan)
-          const layout = calendarLabelLayout(title, labelWidth, value => context.measureText(value).width, event.type === 'guest' || title === '予約不可')
-          layouts[event.id] = layout
-          const heights = heightsByDate.get(event.date) || []
-          heights.push(layout.height)
-          heightsByDate.set(event.date, heights)
-        }
-      }
-      setLabelLayouts(layouts)
-      const minimums = Array.from({ length: gridRowCount }, () => rowHeightForChips(1))
-      const monthKey = `${currentDate.getFullYear()}-${String(currentDate.getMonth() + 1).padStart(2, '0')}`
-      for (const [date, heights] of Array.from(heightsByDate.entries())) {
-        if (!date.startsWith(monthKey)) continue
-        const week = Math.floor((getFirstDayOfMonth(currentDate) + Number(date.slice(8)) - 1) / 7)
-        if (week >= 0 && week < minimums.length) minimums[week] = Math.max(minimums[week], calendarDayHeight(heights))
-      }
-
       const viewportHeight = window.visualViewport?.height ?? window.innerHeight
       const gridTop = grid.getBoundingClientRect().top + window.scrollY
       const nav = document.querySelector('[data-bottom-nav]')
@@ -500,10 +455,18 @@ export default function CalendarView({ onViewModeChange, onBackToMonth, trainerT
         : 0
 
       const available = viewportHeight - gridTop - legendGap - legendH - navH - BREATHING
-      const sizes = calendarWeekHeights(minimums, available)
-      setMinimumRowHeight(Math.min(...sizes))
-      setRowHeights(sizes)
-      setGridHeight(sizes.reduce((sum, height) => sum + height, 0))
+      const layout = calendarMonthLayout(available, gridRowCount)
+      setMonthLayout(layout)
+      const context = document.createElement('canvas').getContext('2d')
+      if (!context) return
+      context.font = `400 ${CALENDAR_LABEL_FONT_SIZE}px ${gridStyle.fontFamily}`
+      const layouts: Record<string, CalendarLabelLayout> = {}
+      for (const event of events) {
+        const title = formatReservationTitle(event.title, event.plan)
+        // Cell border and one pixel of margin and padding on both sides.
+        layouts[event.id] = calendarLabelLayout(title, cellWidth - 5, text => context.measureText(text).width, layout.fontSize)
+      }
+      setLabelLayouts(layouts)
     }
 
     measure()
@@ -625,53 +588,45 @@ export default function CalendarView({ onViewModeChange, onBackToMonth, trainerT
       const today = new Date()
       const todayStr = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`
       const isToday = dateStr === todayStr
-      const week = Math.floor((firstDay + day - 1) / 7)
-      const capacity = rowHeights?.length === gridRowCount
-        ? calendarVisibleBookings(dayEvents.map(event => labelLayouts[event.id]?.height ?? CHIP_H), rowHeights[week])
-        : MAX_VISIBLE_CHIPS
-      const visibleEvents = dayEvents.slice(0, capacity)
+      const visibleEvents = dayEvents.slice(0, calendarVisibleBookings(dayEvents.length))
       const hiddenEventCount = dayEvents.length - visibleEvents.length
 
       days.push(
         <div
           key={day}
           data-calendar-date={dateStr}
-          className={`min-h-0 py-[2px] overflow-hidden cursor-pointer flex flex-col bg-surface-raised hover:bg-surface-base ${cellBorder}`}
+          style={{ paddingBlock: monthLayout.padding }}
+          className={`min-h-0 min-w-0 overflow-hidden cursor-pointer flex flex-col bg-surface-raised hover:bg-surface-base ${cellBorder}`}
           onClick={() => handleDateClick(dateStr)}
         >
-          <div className="h-4 px-[2px] text-cell font-normal flex-shrink-0 flex justify-start">
-            {isToday ? (
-              <div className="w-4 h-4 bg-brand-500 text-white rounded-full flex items-center justify-center text-cell font-normal">
-                {day}
-              </div>
-            ) : (
-              <div className="w-4 h-4 flex items-center justify-center text-text-primary font-normal">
-                {day}
-              </div>
-            )}
+          <div className="shrink-0 px-[2px] text-cell font-normal">
+            <div
+              className={`flex items-center justify-center leading-none ${isToday ? 'rounded-full bg-brand-500 text-white' : 'text-text-primary'}`}
+              style={{ height: monthLayout.day, width: monthLayout.day }}
+            >
+              {day}
+            </div>
           </div>
-          <div className="flex-1 min-h-0 overflow-hidden space-y-px">
+          <div className="grid min-h-0" style={{ gridAutoRows: monthLayout.slot + 'px', rowGap: monthLayout.gap }}>
             {visibleEvents.map(event => {
               // BD-1: 配色は src/lib/reservation-colors.ts に集約(タイムラインと凡例で共通)
               const colorClass = reservationChipClass(event)
-              const label = labelLayouts[event.id] || { fontSize: CALENDAR_LABEL_FONT_SIZE, lines: [formatReservationTitle(event.title, event.plan)], height: CHIP_H }
+              const label = labelLayouts[event.id] || { fontSize: monthLayout.fontSize, lines: [formatReservationTitle(event.title, event.plan)] }
 
               return (
                 <div
                   key={event.id}
                   data-calendar-reservation
-                  className={`mx-px min-w-0 text-reservation px-px !border-0 flex items-center justify-center overflow-hidden rounded-[3px] font-normal ${colorClass}`}
-                  style={{ fontSize: label.fontSize, height: label.height }}
+                  className={`mx-px min-w-0 px-px !border-0 flex items-center justify-center overflow-hidden rounded-[2px] font-normal leading-none ${colorClass}`}
+                  style={{ fontSize: label.fontSize }}
                   title={`${getReservationStore(event.calendarId)?.name || ''} ${event.title} (${event.time})`}
                 >
-                  <span className={`block max-w-full overflow-hidden text-center leading-[11px] ${event.title === '予約不可' ? 'tracking-tight' : ''}`}>
-                    {label.lines.map((line, index) => <span key={index} data-calendar-label-line className="block truncate">{line}</span>)}
-                  </span>
+                  <span data-calendar-label-line className="block min-w-0 truncate text-center">{label.lines[0]}</span>
                 </div>
               )
             })}
             {hiddenEventCount > 0 && (
-              <div data-calendar-overflow className="h-[13px] min-w-0 text-cell px-[3px] flex items-center rounded-[3px] text-text-secondary font-normal">
+              <div data-calendar-overflow style={{ fontSize: monthLayout.fontSize }} className="min-w-0 flex items-center justify-center leading-none font-semibold text-text-secondary">
                 +{hiddenEventCount}
               </div>
             )}
@@ -747,7 +702,7 @@ export default function CalendarView({ onViewModeChange, onBackToMonth, trainerT
     <div className={personalTrainerId || storeBookingView ? 'min-w-0' : '-mx-2 sm:mx-0'} data-personal-schedule={!!personalTrainerId} data-store-booking-calendar={storeBookingView}>
       <div className="bg-surface-raised">
         {/* Month Navigation */}
-        <div className="py-1 px-2">
+        <div className="px-2" data-calendar-toolbar>
           <div className="relative flex h-11 items-center justify-center">
             <Button
               type="button"
@@ -784,7 +739,7 @@ export default function CalendarView({ onViewModeChange, onBackToMonth, trainerT
           </div>
         </div>
         {/* Calendar Body */}
-        <div className="px-0 pb-1">
+        <div className="px-0 pb-1 [@media(max-height:540px)]:pb-0">
           {loading ? (
             <div className="flex items-center justify-center h-64">
               <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-brand-600"></div>
@@ -795,7 +750,7 @@ export default function CalendarView({ onViewModeChange, onBackToMonth, trainerT
               {/* Days of week header (no divider line) */}
               <div className="grid grid-cols-7">
                 {weekdayLabels.map((day, index) => (
-                  <div key={day} className={`py-1 text-center text-[10px] font-normal ${index === 5 ? 'text-brand-500' : index === 6 ? 'text-brand-500' : 'text-text-secondary'
+                  <div key={day} className={`py-1 text-center text-[10px] font-normal [@media(max-height:540px)]:py-0 ${index === 5 ? 'text-brand-500' : index === 6 ? 'text-brand-500' : 'text-text-secondary'
                     }`}>
                     {day}
                   </div>
@@ -808,11 +763,8 @@ export default function CalendarView({ onViewModeChange, onBackToMonth, trainerT
                 data-calendar-grid
                 className="grid grid-cols-7 gap-0 border-t border-l border-border-subtle"
                 style={{
-                  // minHeightは実測前の初回描画用。これが無いと行が中身の高さまで潰れ、
-                  // 計測後に一瞬で伸びるちらつきになる。
-                  minHeight: gridRowCount * minimumRowHeight,
-                  height: gridHeight ?? undefined,
-                  gridTemplateRows: rowHeights?.length === gridRowCount ? rowHeights.map(height => `${height}px`).join(' ') : `repeat(${gridRowCount}, minmax(0, 1fr))`,
+                  height: monthLayout.height,
+                  gridTemplateRows: `repeat(${gridRowCount}, minmax(0, 1fr))`,
                 }}
               >
                 {renderCalendarDays()}
@@ -822,7 +774,7 @@ export default function CalendarView({ onViewModeChange, onBackToMonth, trainerT
         </div>
 
         {/* Legend: 高さを実測してグリッドの取り分から差し引く(BF-1)。下部ナビの裏に隠れない。 */}
-        <div ref={legendRef} data-calendar-legend className="px-3 py-1.5">
+        <div ref={legendRef} data-calendar-legend className="px-3 py-1.5 [@media(max-height:540px)]:py-0">
           <div className="flex flex-wrap items-center justify-center gap-x-2.5 gap-y-1 font-normal" style={{ fontSize: CALENDAR_LABEL_FONT_SIZE }}>
             {RESERVATION_STORES.map(store => (
               <div key={store.id} className="flex shrink-0 items-center gap-1 whitespace-nowrap">
