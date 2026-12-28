@@ -275,6 +275,8 @@ function MemberEditor({ memberId }: { memberId: string }) {
   }, [counseling, error, fetchLoading, formData, isAdmin, memberId, settings])
   const { status: saveStatus, save } = useMemberSave(draft, dateSaving || receiptSaving)
   const isUncontracted = !planRegistered && (!formData.plan || formData.plan === '未契約')
+  const isTrialVisit = isUncontracted && !!trial.data
+  const firstTab = isTrialVisit ? 1 : 0
 
   const isDietSelected = Array.isArray(counseling.purposes) && counseling.purposes.includes('ダイエット')
 
@@ -323,18 +325,25 @@ function MemberEditor({ memberId }: { memberId: string }) {
   if (error) return <p role="alert" className="p-6 text-center text-sm text-red-700">{error}</p>
 
   const group = 'overflow-hidden rounded-2xl border border-border-subtle bg-surface-raised px-4 divide-y divide-border-subtle'
-  const row = 'flex w-full min-h-12 items-center justify-between gap-2 py-2 text-left text-base text-text-primary'
+  const row = `flex w-full ${isTrialVisit ? 'min-h-11' : 'min-h-12'} items-center justify-between gap-2 py-2 text-left text-base text-text-primary`
   const label = 'mb-1.5 ml-2 text-sm font-semibold text-text-secondary'
   const arrow = <Icon name="chevronRight" size={17} className="shrink-0 text-text-muted" />
   return (
-    <div ref={pageTopRef} className="mx-auto max-w-2xl scroll-mt-16 px-4 pb-10 pt-3 text-text-primary">
-      <div className="mb-3 flex min-h-10 items-center justify-between gap-2">
+    <div ref={pageTopRef} className={`mx-auto max-w-2xl scroll-mt-16 px-4 pb-10 text-text-primary ${isTrialVisit ? '' : 'pt-3'}`}>
+      <div className={`flex min-h-10 items-center justify-between gap-2 ${isTrialVisit ? 'mb-2' : 'mb-3'}`}>
         {activeTab >= 0 && (
           <button type="button" className="flex min-h-11 items-center gap-1 text-base text-brand-600" onClick={() => selectTab(-1)}>
             <Icon name="chevronLeft" size={18} />一覧へ
           </button>
         )}
-        <h2 className="min-w-0 break-words text-lg font-semibold">{formData.fullName}</h2>
+        <h2 className="min-w-0 break-words text-lg font-semibold">
+          {isTrialVisit && activeTab === -1 ? (
+            <button type="button" className="flex min-h-11 items-center gap-2 text-left" onClick={() => selectTab(0)}
+              aria-label={`${formData.fullName}の基本情報`}>
+              {formData.fullName}<Icon name="chevronRight" size={16} className="shrink-0 text-text-muted" />
+            </button>
+          ) : formData.fullName}
+        </h2>
         <span role="status" className="shrink-0 text-xs text-text-secondary">
           {saveStatus === 'saving' ? '保存中…' : saveStatus === 'saved' ? '自動保存済み' : ''}
         </span>
@@ -346,14 +355,14 @@ function MemberEditor({ memberId }: { memberId: string }) {
         </div>
       )}
       <form onSubmit={e => e.preventDefault()}>
-        <div hidden={activeTab !== -1} className="space-y-4">
+        <div hidden={activeTab !== -1} className={isTrialVisit ? 'space-y-3' : 'space-y-4'}>
             <TrialDateField key={`${memberId}:${formData.storeId}`} memberId={memberId} storeId={formData.storeId}
               details={trial} onSaving={setDateSaving} />
             <section>
               <h3 className={label}>カウンセリング</h3>
               <div role="group" aria-label="カウンセリング" className={group}>
-                {tabs.map((tab, index) => (
-                  <button key={tab} type="button" aria-label={tab} className={row} onClick={() => selectTab(index)}>
+                {tabs.slice(firstTab).map((tab, index) => (
+                  <button key={tab} type="button" aria-label={tab} className={row} onClick={() => selectTab(index + firstTab)}>
                     <span className="min-w-0 whitespace-normal break-words [word-break:normal]">
                       <span aria-hidden="true" className="mr-3 tabular-nums text-text-secondary">{index + 1}</span>{tab}
                     </span>
@@ -406,6 +415,9 @@ function MemberEditor({ memberId }: { memberId: string }) {
                 <TextField label="体重" type="number" name="weightKg" value={valueOf(counseling.weightKg)} onValue={updateCounseling} required unit="kg" placeholder="55" />
               </div>
               <TextField label="職業" name="job" value={valueOf(counseling.job)} onValue={updateCounseling} placeholder="会社員" />
+              {isTrialVisit && (
+                <button type="button" onClick={() => selectTab(6)} className={row}>入会情報{arrow}</button>
+              )}
             </Section>
           )}
 
@@ -568,14 +580,16 @@ function MemberEditor({ memberId }: { memberId: string }) {
             {activeTab < tabs.length - 1 && <Button type="button" onClick={() => selectTab(activeTab + 1)}>次の項目へ</Button>}
           </div>
         )}
-        <div hidden={activeTab !== -1} className="mt-4 space-y-4">
+        <div hidden={activeTab !== -1} className={isTrialVisit ? 'mt-3 space-y-3' : 'mt-4 space-y-4'}>
           <TrialReceiptLink key={`${memberId}:${formData.storeId}`} memberId={memberId} storeId={formData.storeId}
             details={trial} saveProfile={save} onSaving={setReceiptSaving} isUncontracted={isUncontracted} />
-          <div className={group}>
-            <Link prefetch={false} href={`/admin/members/${memberId}`} className={row}>会員情報{arrow}</Link>
-            <button type="button" onClick={() => selectTab(6)} className={row}>入会情報{arrow}</button>
-            <Link prefetch={false} href="/admin/marketing" className={row}>集客表を見る{arrow}</Link>
-          </div>
+          {!isTrialVisit && !trial.isLoading && (
+            <div className={group}>
+              <Link prefetch={false} href={`/admin/members/${memberId}`} className={row}>会員情報{arrow}</Link>
+              <button type="button" onClick={() => selectTab(6)} className={row}>入会情報{arrow}</button>
+              <Link prefetch={false} href="/admin/marketing" className={row}>集客表を見る{arrow}</Link>
+            </div>
+          )}
         </div>
       </form>
     </div>
