@@ -1,12 +1,12 @@
 import { test, expect } from '@playwright/test'
 import { RESERVATION_STORES } from '../../src/lib/reservation-store'
-import { calendarLabelLayout, trialDayTitle } from '../../src/lib/calendar-label-layout'
+import { trialMonthTitle, trialDayTitle } from '../../src/lib/calendar-label-layout'
 
 const [one, two] = RESERVATION_STORES
-const labels = ['長谷川10/10', '森下1/4', '佐々木10/10', '小笠原10/10', '上村2/10', '西島1/8', '長谷川10/10', '体験 - 架空 さくら']
+const labels = ['長谷川10/10', '森下1/4', '佐々木10/10', '小笠原10/10', '上村2/10', '西島1/8', '長谷川10/10', '体験 - 架空 さくら', '体験 - 伊藤太郎']
 const examples = [...labels.map((label, index) => ({ label, day: 7 + index })), ...['小笠原10/10', '佐々木10/10', '勅使河10/10'].map(label => ({ label, day: 7 }))]
 
-test.use({ timezoneId: 'Asia/Tokyo', serviceWorkers: 'block' })
+test.use({ timezoneId: 'Asia/Tokyo', serviceWorkers: 'block', deviceScaleFactor: 2 })
 
 for (const width of [320, 375, 390, 460, 1280]) {
   for (const personal of [false, true]) {
@@ -44,7 +44,8 @@ for (const width of [320, 375, 390, 460, 1280]) {
       await page.evaluate(async () => { await document.fonts.ready })
       await expect(chips.filter({ hasText: '森下1/4' })).toHaveCount(1)
       const trial = page.locator('[data-calendar-date="2026-12-14"] [data-calendar-reservation]')
-      await expect(trial).toHaveText('体験')
+      await expect(trial).toHaveText('架空様')
+      await expect(page.locator('[data-calendar-date="2026-12-15"] [data-calendar-reservation]')).toHaveText('伊藤様')
       await expect(trial).not.toHaveAttribute('title', /架空|さくら/)
       await expect(trial).toHaveCSS('border-radius', '3px')
       await expect(trial).toHaveCSS('height', '13px')
@@ -70,15 +71,18 @@ for (const width of [320, 375, 390, 460, 1280]) {
           const textBounds = text.getBoundingClientRect()
           const middle = (textBounds.top + textBounds.bottom) / 2
           const singleLine = Array.from(text.getClientRects()).every(rect => rect.top < middle && middle < rect.bottom)
-          return { left: textBounds.left, right: textBounds.right, center: (textBounds.left + textBounds.right) / 2, singleLine }
+          return { top: textBounds.top, bottom: textBounds.bottom, left: textBounds.left, right: textBounds.right, center: (textBounds.left + textBounds.right) / 2, singleLine }
         })
-        return { label: element.textContent, fontSize: parseFloat(style.fontSize), left: bounds.left, right: bounds.right, bottom: bounds.bottom, dayBottom: element.parentElement!.parentElement!.getBoundingClientRect().bottom, leftPadding: parseFloat(style.paddingLeft), rightPadding: parseFloat(style.paddingRight), center: (bounds.left + bounds.right) / 2, lines }
+        return { label: element.textContent, top: bounds.top, fontSize: parseFloat(style.fontSize), left: bounds.left, right: bounds.right, bottom: bounds.bottom, dayBottom: element.parentElement!.parentElement!.getBoundingClientRect().bottom, leftPadding: parseFloat(style.paddingLeft), rightPadding: parseFloat(style.paddingRight), center: (bounds.left + bounds.right) / 2, lines }
       }))
+      expect(new Set(metrics.map(item => item.fontSize)).size).toBe(1)
       for (const metric of metrics) {
         expect(metric.fontSize).toBeGreaterThanOrEqual(6)
         expect(metric.fontSize).toBeLessThanOrEqual(9.5)
         expect(metric.lines, metric.label || '').toHaveLength(1)
         for (const line of metric.lines) {
+          expect(line.top, metric.label || '').toBeGreaterThanOrEqual(metric.top - 0.1)
+          expect(line.bottom, metric.label || '').toBeLessThanOrEqual(metric.bottom + 0.1)
           expect(line.singleLine, metric.label || '').toBe(true)
           expect(line.left, metric.label || '').toBeGreaterThanOrEqual(metric.left + metric.leftPadding - 0.5)
           expect(line.right, metric.label || '').toBeLessThanOrEqual(metric.right - metric.rightPadding + 0.5)
@@ -111,16 +115,13 @@ test('trial detail uses the name on the booking or a linked client', () => {
   expect(trialDayTitle({ title: '森下1/4' })).toBeUndefined()
 })
 
-test('labels use one line and shrink to fit the available space', () => {
-  const measure = (text: string) => Array.from(text).length * 5
-  expect(calendarLabelLayout('森下1/4', 50, measure)).toMatchObject({ fontSize: 9.5, lines: ['森下1/4'] })
-  expect(calendarLabelLayout('森下1/4', 50, measure, 7).fontSize).toBe(7)
-  const compact = calendarLabelLayout('長谷川10/10', 32, measure)
-  expect(compact.lines).toEqual(['長谷川10/10'])
-  expect(compact.fontSize).toBeLessThan(9.5)
-  expect(measure(compact.lines[0]) * compact.fontSize / 9.5).toBeLessThanOrEqual(32)
-  const longName = calendarLabelLayout('長谷川小笠原10/10', 20, measure)
-  expect(longName.fontSize).toBeGreaterThanOrEqual(6)
-  expect(longName.lines).toEqual(['長谷川小笠原10/10'])
-  expect(calendarLabelLayout('ゲスト\n三宅', 25, measure).lines).toHaveLength(1)
+test('trial month view shows only the surname with one honorific', () => {
+  expect(trialMonthTitle({ title: '体験（架空 さくら）', clientFullName: '体験予約' })).toBe('架空様')
+  expect(trialMonthTitle({ title: '体験予約', clientFullName: '長谷川　はな' })).toBe('長谷川様')
+  expect(trialMonthTitle({ title: '体験 - 伊藤太郎' })).toBe('伊藤様')
+  expect(trialMonthTitle({ title: '体験 - 佐々木あい' })).toBe('佐々木様')
+  expect(trialMonthTitle({ title: '体験 - 山田様' })).toBe('山田様')
+  expect(trialMonthTitle({ title: '体験予約', clientFullName: '体験予約' })).toBe('体験')
+  expect(trialMonthTitle({ title: '体験申込（日時調整中）' })).toBe('体験')
+  expect(trialMonthTitle({ title: '森下1/4' })).toBeUndefined()
 })
