@@ -8,7 +8,7 @@ import Icon from '@/components/ui/icons'
 import Button from '@/components/ui/Button'
 import { getReservationStore, RESERVATION_STORES } from '@/lib/reservation-store'
 import { reservationChipClass, resolveReservationType, RESERVATION_LEGEND_ORDER, RESERVATION_LEGEND_CLASSES, RESERVATION_LEGEND_LABELS } from '@/lib/reservation-colors'
-import { calendarLabelLayout, CALENDAR_LABEL_FONT_SIZE, type CalendarLabelLayout } from '@/lib/calendar-label-layout'
+import { fitCalendarLabels, CALENDAR_LABEL_FONT_SIZE, trialMonthTitle } from '@/lib/calendar-label-layout'
 import { calendarMonthLayout, calendarVisibleBookings } from '@/lib/calendar-month-height'
 
 interface Reservation {
@@ -167,7 +167,6 @@ export default function CalendarView({ onViewModeChange, onBackToMonth, trainerT
   const gridRef = useRef<HTMLDivElement>(null)
   const legendRef = useRef<HTMLDivElement>(null)
   const [monthLayout, setMonthLayout] = useState(() => calendarMonthLayout(450, 5))
-  const [labelLayouts, setLabelLayouts] = useState<Record<string, CalendarLabelLayout>>({})
 
   const lastFetchRef = useRef<{ key: string, at: number } | null>(null)
   const lastAvailabilityFetchRef = useRef<string | null>(null)
@@ -183,9 +182,10 @@ export default function CalendarView({ onViewModeChange, onBackToMonth, trainerT
   }, [])
 
   // タイトルから苗字と回数を抽出（例：「東條成美1/6」→「東條1/6」）
-  const formatReservationTitle = useCallback((title: string, plan?: string) => {
+  const formatReservationTitle = useCallback(({ title, plan, clientFullName }: CalendarEvent) => {
     if (!title) return ''
-    if (resolveReservationType({ title }) === 'trial') return '体験'
+    const trial = trialMonthTitle({ title, clientFullName })
+    if (trial) return trial
     const guestName = title.replace(/^ゲスト[\s\-－ー:：]*/, '').trim()
     if (guestName !== title && guestName) return guestName.replace(/\s+/g, ' ')
 
@@ -456,18 +456,7 @@ export default function CalendarView({ onViewModeChange, onBackToMonth, trainerT
         : 0
 
       const available = viewportHeight - gridTop - legendGap - legendH - navH - BREATHING
-      const layout = calendarMonthLayout(available, gridRowCount)
-      setMonthLayout(layout)
-      const context = document.createElement('canvas').getContext('2d')
-      if (!context) return
-      context.font = `400 ${CALENDAR_LABEL_FONT_SIZE}px ${gridStyle.fontFamily}`
-      const layouts: Record<string, CalendarLabelLayout> = {}
-      for (const event of events) {
-        const title = formatReservationTitle(event.title, event.plan)
-        // Cell border and one pixel of margin and padding on both sides.
-        layouts[event.id] = calendarLabelLayout(title, cellWidth - 5, text => context.measureText(text).width, layout.fontSize)
-      }
-      setLabelLayouts(layouts)
+      setMonthLayout(calendarMonthLayout(available, gridRowCount, cellWidth))
     }
 
     measure()
@@ -506,7 +495,11 @@ export default function CalendarView({ onViewModeChange, onBackToMonth, trainerT
       window.visualViewport?.removeEventListener('resize', measure)
       document.removeEventListener('animationend', afterAnimation)
     }
-  }, [events, formatReservationTitle, gridRowCount, viewMode, loading, currentDate, getFirstDayOfMonth])
+  }, [events, gridRowCount, viewMode, loading, currentDate, getFirstDayOfMonth])
+
+  useLayoutEffect(() => {
+    if (gridRef.current) fitCalendarLabels(gridRef.current)
+  }, [monthLayout, events, viewMode, loading, currentDate, weekStartsOn])
 
   const eventsByDate = useMemo(() => {
     const grouped = new Map<string, CalendarEvent[]>()
@@ -612,23 +605,23 @@ export default function CalendarView({ onViewModeChange, onBackToMonth, trainerT
             {visibleEvents.map(event => {
               // BD-1: 配色は src/lib/reservation-colors.ts に集約(タイムラインと凡例で共通)
               const colorClass = reservationChipClass(event)
-              const label = labelLayouts[event.id] || { fontSize: monthLayout.fontSize, lines: [formatReservationTitle(event.title, event.plan)] }
+              const label = formatReservationTitle(event)
 
               return (
                 <div
                   key={event.id}
                   data-calendar-reservation
                   className={`mx-px min-w-0 px-px !border-0 flex items-center justify-center overflow-hidden rounded-[3px] font-normal leading-none ${colorClass}`}
-                  style={{ fontSize: label.fontSize }}
+                  style={{ fontSize: monthLayout.fontSize }}
                   title={`${getReservationStore(event.calendarId)?.name || ''} ${resolveReservationType(event) === 'trial' ? '体験' : event.title} (${event.time})`}
                 >
-                  <span data-calendar-label-line className="block min-w-0 overflow-hidden whitespace-nowrap text-clip text-center">{label.lines[0]}</span>
+                  <span data-calendar-label-line className="flex-none whitespace-nowrap leading-normal">{label}</span>
                 </div>
               )
             })}
             {hiddenEventCount > 0 && (
               <div data-calendar-overflow style={{ fontSize: monthLayout.fontSize }} className="min-w-0 flex items-center justify-center leading-none font-semibold text-text-secondary">
-                +{hiddenEventCount}
+                <span className="flex-none whitespace-nowrap leading-normal">+{hiddenEventCount}</span>
               </div>
             )}
           </div>
