@@ -103,6 +103,7 @@ export function isPersonalPlan(plan?: string | null): boolean {
 }
 
 export function getPlanBillingLabel(plan?: string | null): string {
+  if (isPersonalPlan(plan)) return 'サブスク'
   if (isDietPlan(plan)) return '3ヶ月 / 払い切り'
   if (plan && SUBSCRIPTION_PLANS.has(plan)) return 'サブスク'
   return '契約なし'

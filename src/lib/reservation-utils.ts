@@ -1,4 +1,5 @@
 import { supabase } from '@/lib/supabase'
+import { readManualPlan } from './monthly-membership'
 
 export interface MonthlyUsage {
   currentCount: number
@@ -8,6 +9,9 @@ export interface MonthlyUsage {
 
 export function getPlanMaxCount(plan: string): number {
   if (!plan) return 4
+
+  const manual = readManualPlan(plan)
+  if (manual) return Number(manual.count)
 
   if (plan.includes('ダイエット') || plan.toLowerCase().includes('diet')) return 8
 

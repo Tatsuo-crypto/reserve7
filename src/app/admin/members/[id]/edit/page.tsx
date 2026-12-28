@@ -3,13 +3,20 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useParams, useRouter } from 'next/navigation'
 import { useSession } from 'next-auth/react'
-import { PLAN_FEES, PLAN_LIST } from '@/lib/constants'
+import Icon from '@/components/ui/icons'
+import { useMemberSave } from './useMemberSave'
 import Button from '@/components/ui/Button'
 import Link from 'next/link'
+import TrialDateField, { useTrial } from './TrialDateField'
 
 type Choice = { label: string; value: string }
 type CounselingData = Record<string, string | string[]>
 type TrialReceipt = { receipt: string; name: string; date: string }
+
+const sourceLabels: Record<string, string> = {
+  ads: 'Google広告', maps: 'Googleマップ', googleOrganic: 'Google（経路不明）', search: '検索',
+  direct: '直接', referral: '紹介', other: 'その他', unknown: '不明',
+}
 
 const tabs = [
   '基本情報',
@@ -17,7 +24,7 @@ const tabs = [
   '生活・食事・運動',
   '過去経験・ダイエット詳細',
   '健康確認・提案メモ',
-  '入会情報',
+  '会話メモ',
 ]
 
 const choices: Record<string, Choice[]> = {
@@ -72,6 +79,7 @@ const emptyCounseling: CounselingData = {
   basicMemo: '',
   purposes: [],
   mainPurpose: '',
+  startReason: '',
   changeGoal: '',
   currentConcern: '',
   goalDeadline: '',
@@ -123,36 +131,33 @@ function calculateAge(birthDate: string) {
 }
 
 export default function EditMemberPage() {
-  const { data: session, status } = useSession()
-  const router = useRouter()
   const params = useParams()
   const memberId = params.id as string
+  return <MemberEditor key={memberId} memberId={memberId} />
+}
 
-  const [activeTab, setActiveTab] = useState(0)
-  const [loading, setLoading] = useState(false)
+function MemberEditor({ memberId }: { memberId: string }) {
+  const { data: session, status } = useSession()
+  const router = useRouter()
+  const isAdmin = status === 'authenticated' && session?.user?.role === 'ADMIN'
+  const [activeTab, setActiveTab] = useState(-1)
   const [fetchLoading, setFetchLoading] = useState(true)
   const [error, setError] = useState('')
-  const [saved, setSaved] = useState(false)
-  const [saveStatus, setSaveStatus] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle')
-  const didLoadInitialData = useRef(false)
+  const [planRegistered, setPlanRegistered] = useState(false)
+  const [dateSaving, setDateSaving] = useState(false)
+  const [receiptSaving, setReceiptSaving] = useState(false)
   const pageTopRef = useRef<HTMLDivElement>(null)
   const [stores, setStores] = useState<{ id: string, name: string }[]>([])
-  const [initialStatus, setInitialStatus] = useState('')
-  const [initialPlan, setInitialPlan] = useState('')
-  const [initialMonthlyFee, setInitialMonthlyFee] = useState('')
 
   const [formData, setFormData] = useState({
     fullName: '',
     email: '',
     storeId: '',
     sharedCalendarStoreIds: [] as string[],
-    plan: '月4回',
+    plan: '',
     monthlyFee: '',
-    startMonth: '',
     registrationDate: '',
-    status: 'active',
     memo: '',
-    changeDate: new Date().toISOString().split('T')[0],
     onlineReminderEnabled: false,
     pushNotificationEnabled: false,
     birthDate: '',
@@ -168,6 +173,7 @@ export default function EditMemberPage() {
     quit_goals: [] as unknown[],
     habit_targets: {} as Record<string, unknown>,
   })
+  const trial = useTrial(session?.user?.role === 'ADMIN' ? formData.storeId : '', memberId)
   const [counseling, setCounseling] = useState<CounselingData>(emptyCounseling)
 
   useEffect(() => {
@@ -182,69 +188,62 @@ export default function EditMemberPage() {
   }, [status, session, router])
 
   useEffect(() => {
+    if (!isAdmin) return
+    // A superseded initial read must not trigger an automatic profile save.
+    const controller = new AbortController()
+    const { signal } = controller
     const fetchMember = async () => {
       try {
         const [memberRes, settingsRes] = await Promise.all([
-          fetch(`/api/admin/members/${memberId}`),
-          fetch(`/api/lifestyle/settings?userId=${memberId}`),
+          fetch(`/api/admin/members/${memberId}`, { signal }),
+          fetch(`/api/lifestyle/settings?userId=${memberId}`, { signal }),
         ])
 
-        if (memberRes.ok) {
-          const result = await memberRes.json()
-          const member = result.data || result
-          setInitialStatus(member.status || 'active')
-          setInitialPlan(member.plan || '月4回')
-          setInitialMonthlyFee(member.monthly_fee ? member.monthly_fee.toString() : '')
-
-          const startMonth = member.billing_start_month ? member.billing_start_month.substring(0, 7) : ''
-          setFormData({
-            fullName: member.full_name || '',
-            email: member.email || '',
-            storeId: member.store_id || '',
-            sharedCalendarStoreIds: Array.isArray(member.shared_calendar_store_ids) ? member.shared_calendar_store_ids : [],
-            plan: member.plan || '',
-            monthlyFee: member.monthly_fee ? member.monthly_fee.toString() : '',
-            startMonth,
-            registrationDate: member.created_at ? member.created_at.split('T')[0] : '',
-            status: member.status || 'active',
-            memo: member.memo || '',
-            changeDate: new Date().toISOString().split('T')[0],
-            onlineReminderEnabled: member.online_reminder_enabled || false,
-            pushNotificationEnabled: member.push_notification_enabled || false,
-            birthDate: member.birth_date || '',
-            age: member.age !== null && member.age !== undefined ? member.age.toString() : '',
-            gender: member.gender || '',
-            heightCm: member.height_cm ? member.height_cm.toString() : '',
-            activityLevel: member.activity_level ? member.activity_level.toString() : '',
-          })
-        }
-
-        if (settingsRes.ok) {
-          const { data } = await settingsRes.json()
-          if (data) {
-            const nextSettings = {
-              visible_items: data.visible_items || { steps: true, sleep: true, water: true, alcohol: true, workout: true },
-              visible_tabs: data.visible_tabs || { input: true, analyze: true, progress: true },
-              quit_goals: data.quit_goals || [],
-              habit_targets: data.habit_targets || {},
-            }
-            setSettings(nextSettings)
-            const storedCounseling = (nextSettings.habit_targets?.counseling_profile || {}) as CounselingData
-            setCounseling({ ...emptyCounseling, ...storedCounseling })
-          }
-        }
+        if (!memberRes.ok || !settingsRes.ok) throw new Error('Member profile unavailable')
+        const [result, { data }] = await Promise.all([memberRes.json(), settingsRes.json()])
+        if (signal.aborted) return
+        const member = result.data || result
+        if (member.id !== memberId || !member.store_id || !data) throw new Error('Incomplete member profile')
+        setPlanRegistered(!!member.nextPlanStart || !!member.planUnavailable)
+        setFormData({
+          fullName: member.full_name || '',
+          email: member.email || '',
+          storeId: member.store_id || '',
+          sharedCalendarStoreIds: Array.isArray(member.shared_calendar_store_ids) ? member.shared_calendar_store_ids : [],
+          plan: member.plan || '',
+          monthlyFee: member.monthly_fee ? member.monthly_fee.toString() : '',
+          registrationDate: member.created_at ? member.created_at.split('T')[0] : '',
+          memo: member.memo || '',
+          onlineReminderEnabled: member.online_reminder_enabled || false,
+          pushNotificationEnabled: member.push_notification_enabled || false,
+          birthDate: member.birth_date || '',
+          age: member.age !== null && member.age !== undefined ? member.age.toString() : '',
+          gender: member.gender || '',
+          heightCm: member.height_cm ? member.height_cm.toString() : '',
+          activityLevel: member.activity_level ? member.activity_level.toString() : '',
+        })
+        setSettings({
+          visible_items: data.visible_items || { steps: false, sleep: false, water: false, alcohol: false, workout: false },
+          visible_tabs: data.visible_tabs || { input: false, analyze: false, progress: false },
+          quit_goals: data.quit_goals || [],
+          habit_targets: data.habit_targets || {},
+        })
+        setCounseling({ ...emptyCounseling, ...data.habit_targets?.counseling_profile })
       } catch (error) {
+        if (signal.aborted) return
         console.error('Failed to fetch:', error)
         setError('情報を取得できませんでした。画面を再読み込みしてください。')
       } finally {
-        setFetchLoading(false)
+        if (!signal.aborted) setFetchLoading(false)
       }
     }
 
     fetchMember()
-  }, [memberId])
+    return () => controller.abort()
+  }, [isAdmin, memberId])
 
   useEffect(() => {
+    if (!isAdmin) return
     const fetchStores = async () => {
       try {
         const response = await fetch('/api/admin/stores')
@@ -258,12 +257,25 @@ export default function EditMemberPage() {
       }
     }
     fetchStores()
-  }, [])
+  }, [isAdmin])
 
-  const isPlanChanged = formData.plan !== initialPlan
-  const isFeeChanged = formData.monthlyFee !== initialMonthlyFee
-  const isStatusChanged = formData.status !== initialStatus
-  const isChanged = isPlanChanged || isFeeChanged || isStatusChanged
+  const draft = useMemo(() => {
+    if (!isAdmin || fetchLoading || error) return null
+    const { plan, monthlyFee, ...profile } = formData
+    return {
+      member: { memberId, ...profile },
+      settings: JSON.stringify({
+        userId: memberId,
+        visibleItems: settings.visible_items,
+        visibleTabs: settings.visible_tabs,
+        quit_goals: settings.quit_goals,
+        habit_targets: { ...settings.habit_targets, counseling_profile: counseling },
+      }),
+    }
+  }, [counseling, error, fetchLoading, formData, isAdmin, memberId, settings])
+  const { status: saveStatus, save } = useMemberSave(draft, dateSaving || receiptSaving)
+  const isUncontracted = !planRegistered && (!formData.plan || formData.plan === '未契約')
+
   const isDietSelected = Array.isArray(counseling.purposes) && counseling.purposes.includes('ダイエット')
 
   const summaryText = useMemo(() => {
@@ -277,99 +289,14 @@ export default function EditMemberPage() {
     return `${name}様は、${mainPurpose}を主目的として来店。現在は${lifestyle}が課題。過去の継続課題は${failed}。健康面では${cautions}に注意。まずは${plan}を軸に、${priority}から改善する方針。`
   }, [formData.fullName, counseling])
 
-  const saveMemberData = async (isRetry = false) => {
-    setLoading(true)
-    setSaveStatus('saving')
-    setError('')
-
-    try {
-      const [memberRes, settingsRes] = await Promise.all([
-        fetch('/api/admin/members', {
-          method: 'PATCH',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            memberId,
-            fullName: formData.fullName,
-            email: formData.email,
-            storeId: formData.storeId,
-            sharedCalendarStoreIds: formData.sharedCalendarStoreIds,
-            registrationDate: formData.registrationDate,
-            memo: formData.memo,
-            onlineReminderEnabled: formData.onlineReminderEnabled,
-            pushNotificationEnabled: formData.pushNotificationEnabled,
-            birthDate: formData.birthDate,
-            age: formData.age,
-            gender: formData.gender,
-            heightCm: formData.heightCm,
-            activityLevel: formData.activityLevel,
-          }),
-        }),
-        fetch('/api/lifestyle/settings', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            userId: memberId,
-            visibleItems: settings.visible_items,
-            visibleTabs: settings.visible_tabs,
-            quit_goals: settings.quit_goals,
-            habit_targets: {
-              ...settings.habit_targets,
-              counseling_profile: counseling,
-            },
-          }),
-        }),
-      ])
-
-      const result = await memberRes.json()
-      if (memberRes.ok && settingsRes.ok) {
-        setSaved(true)
-        setSaveStatus('saved')
-      } else {
-        if (!isRetry) {
-          window.setTimeout(() => saveMemberData(true), 1500)
-        } else {
-          setSaveStatus('error')
-        }
-      }
-    } catch (error) {
-      console.error('Error:', error)
-      if (!isRetry) {
-        window.setTimeout(() => saveMemberData(true), 1500)
-      } else {
-        setSaveStatus('error')
-      }
-    } finally {
-      setLoading(false)
-    }
-  }
-
-  useEffect(() => {
-    if (fetchLoading) return
-    if (!didLoadInitialData.current) {
-      didLoadInitialData.current = true
-      return
-    }
-
-    setSaveStatus('saving')
-    const timer = window.setTimeout(() => {
-      saveMemberData()
-    }, 900)
-
-    return () => window.clearTimeout(timer)
-  }, [formData, settings, counseling, fetchLoading])
-
   const handleChange = (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>) => {
     const { name, value, type } = e.target
     const val = type === 'checkbox' ? (e.target as HTMLInputElement).checked : value
     setFormData(prev => {
       const newData = { ...prev, [name]: val }
-      if (name === 'plan' && PLAN_FEES[value] !== undefined) {
-        newData.monthlyFee = String(PLAN_FEES[value])
-      }
-      if (name === 'status' && (value === 'suspended' || value === 'withdrawn')) {
-        newData.monthlyFee = '0'
-        newData.onlineReminderEnabled = false
-        newData.pushNotificationEnabled = false
+      if (name === 'birthDate' && value) {
+        const age = calculateAge(value)
+        if (age !== null) newData.age = String(age)
       }
       return newData
     })
@@ -388,70 +315,85 @@ export default function EditMemberPage() {
   }
 
   const selectTab = (next: number) => {
-    setActiveTab(Math.min(Math.max(next, 0), tabs.length - 1))
-    window.requestAnimationFrame(() => {
-      pageTopRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
-    })
+    setActiveTab(next)
+    window.requestAnimationFrame(() => pageTopRef.current?.scrollIntoView({ block: 'start' }))
   }
 
-  const changeTab = (next: number) => {
-    selectTab(next)
-  }
+  if (fetchLoading || !isAdmin) return <p className="p-6 text-center text-sm">会員情報を読み込み中…</p>
+  if (error) return <p role="alert" className="p-6 text-center text-sm text-red-700">{error}</p>
 
-  if (fetchLoading) {
-    return (
-      <div className="min-h-screen flex items-center justify-center">
-        <div className="text-sm font-semibold">会員情報を読み込み中...</div>
-      </div>
-    )
-  }
-
+  const group = 'overflow-hidden rounded-2xl border border-border-subtle bg-surface-raised px-4 divide-y divide-border-subtle'
+  const row = 'flex w-full min-h-12 items-center justify-between gap-2 py-2 text-left text-base text-text-primary'
+  const label = 'mb-1.5 ml-2 text-sm font-semibold text-text-secondary'
+  const arrow = <Icon name="chevronRight" size={17} className="shrink-0 text-text-muted" />
   return (
-    <div ref={pageTopRef} className="max-w-5xl mx-auto py-6 px-4">
-      <div className="mb-6 flex items-center justify-between gap-4">
-        <div>
-          <h1 className="text-xl font-semibold text-text-primary">会員情報編集</h1>
-          <p className="mt-1 text-sm text-text-secondary">カウンセリング内容と入会情報を管理します</p>
-        </div>
+    <div ref={pageTopRef} className="mx-auto max-w-2xl scroll-mt-16 px-4 pb-10 pt-3 text-text-primary">
+      <div className="mb-3 flex min-h-10 items-center justify-between gap-2">
+        {activeTab >= 0 && (
+          <button type="button" className="flex min-h-11 items-center gap-1 text-base text-brand-600" onClick={() => selectTab(-1)}>
+            <Icon name="chevronLeft" size={18} />一覧へ
+          </button>
+        )}
+        <h2 className="min-w-0 break-words text-lg font-semibold">{formData.fullName}</h2>
+        <span role="status" className="shrink-0 text-xs text-text-secondary">
+          {saveStatus === 'saving' ? '保存中…' : saveStatus === 'saved' ? '自動保存済み' : ''}
+        </span>
       </div>
-
-      {error && (
-        <div className="mb-4 bg-red-500/15 border border-red-500/30 rounded-lg p-4">
-          <p className="text-sm text-red-700">{error}</p>
+      {saveStatus === 'error' && (
+        <div role="alert" className="sticky top-14 z-10 mb-3 flex items-center justify-between gap-2 rounded-xl bg-red-50 px-3 text-sm text-red-700">
+          保存できませんでした
+          <button type="button" className="min-h-11 font-semibold" onClick={() => void save()}>再試行</button>
         </div>
       )}
-
-      <form onSubmit={(e) => e.preventDefault()} className="bg-surface-raised shadow-sm border border-border-strong rounded-lg">
-        <div className="border-b border-border-strong p-4">
-          <div className="grid grid-cols-6 gap-2">
-            {tabs.map((tab, index) => (
-              <Button
-                key={tab}
-                type="button"
-                variant={activeTab === index ? 'primary' : 'secondary'}
-                size="sm"
-                onClick={() => selectTab(index)}
-                aria-label={tab}
-                title={tab}
-                className={`h-11 p-0 text-sm ${
-                  activeTab === index
-                    ? 'border-brand-700 text-white bg-brand-500 shadow-sm'
-                    : 'border-border-strong text-text-secondary bg-surface-raised hover:text-text-primary hover:bg-surface-base'
-                }`}
-              >
-                {index + 1}
-              </Button>
-            ))}
-          </div>
-          <div className="mt-3 text-center text-sm text-text-secondary">
-            {activeTab + 1}. {tabs[activeTab]}
-          </div>
+      <form onSubmit={e => e.preventDefault()}>
+        <div hidden={activeTab !== -1} className="space-y-4">
+            <TrialDateField key={`${memberId}:${formData.storeId}`} memberId={memberId} storeId={formData.storeId}
+              details={trial} onSaving={setDateSaving} />
+            <section>
+              <h3 className={label}>カウンセリング</h3>
+              <div role="group" aria-label="カウンセリング" className={group}>
+                {tabs.map((tab, index) => (
+                  <button key={tab} type="button" aria-label={tab} className={row} onClick={() => selectTab(index)}>
+                    <span className="min-w-0 whitespace-normal break-words [word-break:normal]">
+                      <span aria-hidden="true" className="mr-3 tabular-nums text-text-secondary">{index + 1}</span>{tab}
+                    </span>
+                    {arrow}
+                  </button>
+                ))}
+              </div>
+            </section>
+            <section>
+              <h3 className={label}>マーケティング</h3>
+              <div role="group" aria-label="マーケティング" className={group}>
+                <div className="flex min-h-12 items-center justify-between gap-2 text-base">
+                  <span>申込経路</span>
+                  <span className="text-text-secondary">{trial.data?.source ? sourceLabels[trial.data.source] ?? '不明' : '—'}</span>
+                </div>
+                {([['route', '何で知りましたか？'], ['gymReason', 'うちを選んだ理由は？']] as const).map(([name, question]) => {
+                  const answer = valueOf(counseling[name])
+                  return (
+                    <div key={name} className="py-2">
+                      <label className="flex min-h-9 flex-wrap items-center justify-between gap-x-2 text-base">
+                        <span>{question}</span>
+                        <select name={name} value={answer} onChange={e => updateCounseling(name, e.target.value)}
+                          className="ml-auto min-h-9 max-w-full truncate border-0 bg-transparent pl-0 text-right text-base text-brand-600">
+                          <option value="">未回答</option>
+                          {answer && !choices[name].some(option => option.value === answer) && <option value={answer}>{answer}</option>}
+                          {choices[name].map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
+                        </select>
+                      </label>
+                      {answer === 'その他' && <TextField name={name + 'Other'} label="その他の内容"
+                        value={valueOf(counseling[name + 'Other'])} onValue={updateCounseling} />}
+                    </div>
+                  )
+                })}
+              </div>
+            </section>
         </div>
-
-        <div className="p-5 md:p-6">
+        {activeTab >= 0 && (
+          <div className="rounded-2xl border border-border-subtle bg-surface-raised p-4">
           {activeTab === 0 && (
             <Section title="基本情報">
-              <TextArea label="基本情報メモ" name="basicMemo" value={valueOf(counseling.basicMemo)} onValue={updateCounseling} placeholder="例：デスクワーク中心、勤務時間が不規則など" />
               <TextField label="氏名" name="fullName" value={formData.fullName} onChange={handleChange} required placeholder="山田 太郎" />
               <TextField label="フリガナ" name="furigana" value={valueOf(counseling.furigana)} onValue={updateCounseling} placeholder="ヤマダ タロウ" />
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -464,25 +406,16 @@ export default function EditMemberPage() {
                 <TextField label="体重" type="number" name="weightKg" value={valueOf(counseling.weightKg)} onValue={updateCounseling} required unit="kg" placeholder="55" />
               </div>
               <TextField label="職業" name="job" value={valueOf(counseling.job)} onValue={updateCounseling} placeholder="会社員" />
-              <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-                <SelectField label="何で知りましたか？" name="route" value={valueOf(counseling.route)} onChange={e => updateCounseling('route', e.target.value)}>
-                  <option value="">未回答</option>
-                  {choices.route.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
-                </SelectField>
-                <SelectField label="うちを選んだ理由は？" name="gymReason" value={valueOf(counseling.gymReason)} onChange={e => updateCounseling('gymReason', e.target.value)}>
-                  <option value="">未回答</option>
-                  {choices.gymReason.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
-                </SelectField>
-              </div>
             </Section>
           )}
 
           {activeTab === 1 && (
-            <Section title="目的・悩み・目標" description="目的がダイエットの場合は、4タブ目に詳細項目が表示されます。">
+            <Section title="目的・悩み・目標">
+              <TextArea label="始めるきっかけ" name="startReason" value={valueOf(counseling.startReason)} onValue={updateCounseling} />
+              <TextArea label="目標・変えたいこと" name="changeGoal" value={valueOf(counseling.changeGoal)} onValue={updateCounseling} required placeholder="例：昔履いていたパンツを履けるようになりたい" />
               <TextArea label="目的・目標メモ" name="goalMemo" value={valueOf(counseling.goalMemo)} onValue={updateCounseling} placeholder="会話で出た本音や背景を記録" />
               <CheckGroup label="パーソナルジムに通う目的" name="purposes" values={arrayOf(counseling.purposes)} options={choices.purposes} onToggle={toggleCounseling} required />
               <ChoiceGroup label="一番の目的" name="mainPurpose" value={valueOf(counseling.mainPurpose)} options={choices.mainPurpose} onValue={updateCounseling} required />
-              <TextArea label="今回、一番変えたいこと" name="changeGoal" value={valueOf(counseling.changeGoal)} onValue={updateCounseling} required placeholder="例：体重を落として、昔履いていたパンツを履けるようになりたい" />
               <TextArea label="現在、一番悩んでいること" name="currentConcern" value={valueOf(counseling.currentConcern)} onValue={updateCounseling} placeholder="例：お腹周りが気になる、疲れやすい、運動が続かない" />
               <TextArea label="いつまでにどうなりたいか" name="goalDeadline" value={valueOf(counseling.goalDeadline)} onValue={updateCounseling} placeholder="例：3ヶ月後までに-5kg、健康診断までに体重を落としたい" />
               <TextArea label="期待していること" name="expectation" value={valueOf(counseling.expectation)} onValue={updateCounseling} placeholder="例：食事も含めて自分に合った方法を知りたい" />
@@ -491,7 +424,7 @@ export default function EditMemberPage() {
           )}
 
           {activeTab === 2 && (
-            <Section title="生活・食事・運動" description="会話しながら選択できるように、選択式を中心にしています。">
+            <Section title="生活・食事・運動">
               <TextArea label="生活・食事・運動メモ" name="lifestyleMemo" value={valueOf(counseling.lifestyleMemo)} onValue={updateCounseling} placeholder="例：平日は帰宅が遅く、夕食が22時以降になりやすい。" />
               <ChoiceGroup label="日頃の活動量" name="dailyActivity" value={valueOf(counseling.dailyActivity || formData.activityLevel)} options={choices.dailyActivity} onValue={(name, value) => {
                 updateCounseling(name, value)
@@ -508,13 +441,13 @@ export default function EditMemberPage() {
           )}
 
           {activeTab === 3 && (
-            <Section title="過去経験・ダイエット詳細" description="ダイエット詳細は、目的でダイエットを選んだ場合だけ表示します。">
+            <Section title="過去経験・ダイエット詳細">
               <CheckGroup label="過去の運動経験" name="exerciseExperience" values={arrayOf(counseling.exerciseExperience)} options={choices.exerciseExperience} onToggle={toggleCounseling} />
               <CheckGroup label="過去のダイエット経験" name="dietExperience" values={arrayOf(counseling.dietExperience)} options={choices.dietExperience} onToggle={toggleCounseling} />
               <CheckGroup label="続かなかった理由" name="failedReasons" values={arrayOf(counseling.failedReasons)} options={choices.failedReasons} onToggle={toggleCounseling} />
               <TextArea label="合わなかった方法・もうやりたくない方法" name="dislikedMethods" value={valueOf(counseling.dislikedMethods)} onValue={updateCounseling} placeholder="例：糖質制限は一時的に痩せたが、続かずリバウンドした" />
 
-              {isDietSelected ? (
+              {isDietSelected && (
                 <div className="mt-6 pt-6 border-t border-border-subtle space-y-5">
                   <h3 className="text-sm font-semibold text-text-primary">ダイエット詳細</h3>
                   <TextArea label="ダイエット詳細メモ" name="dietDetailMemo" value={valueOf(counseling.dietDetailMemo)} onValue={updateCounseling} placeholder="例：お酒と夜の食事が課題。厳しい糖質制限は過去に続かなかった。" />
@@ -529,16 +462,12 @@ export default function EditMemberPage() {
                   <ChoiceGroup label="食事管理の希望" name="foodSupport" value={valueOf(counseling.foodSupport)} options={choices.foodSupport} onValue={updateCounseling} />
                   <ChoiceGroup label="体重測定" name="weighIn" value={valueOf(counseling.weighIn)} options={choices.weighIn} onValue={updateCounseling} />
                 </div>
-              ) : (
-                <div className="mt-6 rounded-lg bg-surface-base border border-border-strong p-4 text-sm text-text-secondary">
-                  タブ2で「ダイエット」を選択すると、目標減量や食事管理希望などの詳細項目が表示されます。
-                </div>
               )}
             </Section>
           )}
 
           {activeTab === 4 && (
-            <Section title="健康確認・提案メモ" description="最後に提案内容と次回アクションまで残します。">
+            <Section title="健康確認・提案メモ">
               <TextArea label="医療・服薬・怪我メモ" name="medicalMemo" value={valueOf(counseling.medicalMemo)} onValue={updateCounseling} placeholder="例：右膝に違和感あり。階段の下りで痛みが出ることがある。" />
               <TextArea label="次回アクションメモ" name="nextActionMemo" value={valueOf(counseling.nextActionMemo)} onValue={updateCounseling} placeholder="例：料金案内後、家族に相談してLINEで連絡予定" />
               <CheckGroup label="気になる不調" name="symptoms" values={arrayOf(counseling.symptoms)} options={choices.symptoms} onToggle={toggleCounseling} />
@@ -549,12 +478,15 @@ export default function EditMemberPage() {
               <ChoiceGroup label="提案プラン" name="suggestedPlan" value={valueOf(counseling.suggestedPlan)} options={choices.suggestedPlan} onValue={updateCounseling} />
               <ChoiceGroup label="成約見込み" name="contractChance" value={valueOf(counseling.contractChance)} options={choices.contractChance} onValue={updateCounseling} />
               <CheckGroup label="次回アクション" name="nextActions" values={arrayOf(counseling.nextActions)} options={choices.nextActions} onToggle={toggleCounseling} />
-              {saved && <SummaryBox summaryText={summaryText} formData={formData} counseling={counseling} />}
+              {saveStatus === 'saved' && <SummaryBox summaryText={summaryText} formData={formData} counseling={counseling} />}
             </Section>
           )}
 
           {activeTab === 5 && (
-            <Section title="入会情報" description="メールアドレス、プラン、店舗、通知設定など既存の管理項目です。">
+            <TextArea label="会話メモ" name="basicMemo" value={valueOf(counseling.basicMemo)} onValue={updateCounseling} />
+          )}
+          {activeTab === 6 && (
+            <Section title="入会情報">
               <TextArea label="管理メモ" name="memo" value={formData.memo} onChange={handleChange} placeholder="入会・支払い・連絡事項など" />
               <TextField label="メールアドレス" type="email" name="email" value={formData.email} onChange={handleChange} required placeholder="example@email.com" />
               <SelectField label="店舗" name="storeId" value={formData.storeId} onChange={handleChange} required>
@@ -628,39 +560,21 @@ export default function EditMemberPage() {
 
             </Section>
           )}
-        </div>
-
-        {formData.storeId && session?.user?.role === 'ADMIN' && (
-          <TrialReceiptLink key={`${memberId}:${formData.storeId}`} memberId={memberId} storeId={formData.storeId} />
-        )}
-        <div className="px-5 md:px-6 py-4 border-t border-border-strong flex flex-col md:flex-row gap-3 md:items-center md:justify-between">
-          <div className="flex gap-3">
-            <Button
-              type="button"
-              variant="secondary"
-              size="sm"
-              onClick={() => changeTab(activeTab - 1)}
-              disabled={activeTab === 0}
-              className="px-5 py-2 border border-border-strong rounded-lg text-text-secondary hover:bg-surface-base disabled:opacity-40"
-            >
-              戻る
-            </Button>
-            <Button
-              type="button"
-              variant="secondary"
-              size="sm"
-              onClick={() => changeTab(activeTab + 1)}
-              disabled={activeTab === tabs.length - 1}
-              className="px-5 py-2 border border-border-strong rounded-lg text-text-secondary hover:bg-surface-base disabled:opacity-40"
-            >
-              次のタブへ
-            </Button>
           </div>
-          <div className="text-sm text-text-secondary">
-            {saveStatus === 'saving' && '自動保存中...'}
-            {saveStatus === 'saved' && '自動保存済み'}
-            {saveStatus === 'error' && '自動保存できませんでした'}
-            {saveStatus === 'idle' && '入力内容は自動で保存されます'}
+        )}
+        {activeTab >= 0 && (
+          <div className="mt-3 flex justify-between gap-2">
+            <button type="button" className="min-h-11 px-2 text-base text-brand-600" onClick={() => selectTab(-1)}>一覧へ</button>
+            {activeTab < tabs.length - 1 && <Button type="button" onClick={() => selectTab(activeTab + 1)}>次の項目へ</Button>}
+          </div>
+        )}
+        <div hidden={activeTab !== -1} className="mt-4 space-y-4">
+          <TrialReceiptLink key={`${memberId}:${formData.storeId}`} memberId={memberId} storeId={formData.storeId}
+            details={trial} saveProfile={save} onSaving={setReceiptSaving} isUncontracted={isUncontracted} />
+          <div className={group}>
+            <Link prefetch={false} href={`/admin/members/${memberId}`} className={row}>会員情報{arrow}</Link>
+            <button type="button" onClick={() => selectTab(6)} className={row}>入会情報{arrow}</button>
+            <Link prefetch={false} href="/admin/marketing" className={row}>集客表を見る{arrow}</Link>
           </div>
         </div>
       </form>
@@ -668,12 +582,17 @@ export default function EditMemberPage() {
   )
 }
 
-function TrialReceiptLink({ memberId, storeId }: { memberId: string; storeId: string }) {
+function TrialReceiptLink({ memberId, storeId, details, saveProfile, onSaving, isUncontracted }: {
+  saveProfile: () => Promise<boolean>; onSaving: (saving: boolean) => void; isUncontracted: boolean
+  memberId: string; storeId: string; details: ReturnType<typeof useTrial>
+}) {
   const [receipts, setReceipts] = useState<TrialReceipt[]>([])
   const [receipt, setReceipt] = useState('')
   const [linked, setLinked] = useState(false)
-  const [outcome, setOutcome] = useState<string | null>(null)
+  const [receiptOutcome, setReceiptOutcome] = useState<string | null>(null)
+  const outcome = details.data?.outcome === undefined ? receiptOutcome : details.data.outcome
   const [linking, setLinking] = useState(false)
+  const [deciding, setDeciding] = useState(false)
   const [error, setError] = useState('')
 
   useEffect(() => {
@@ -684,12 +603,13 @@ function TrialReceiptLink({ memberId, storeId }: { memberId: string; storeId: st
         const response = await fetch(`/api/admin/marketing/receipts?${query}`, {
           cache: 'no-store', signal: controller.signal,
         })
+        if (response.status === 403) return
         if (!response.ok) throw new Error()
         const result = await response.json()
         if (!Array.isArray(result.receipts)) throw new Error()
         if (controller.signal.aborted) return
         setLinked(result.linked === true)
-        setOutcome(result.outcome ?? null)
+        setReceiptOutcome(result.outcome ?? null)
         if (!result.linked) setReceipts(result.receipts)
       } catch {
         if (!controller.signal.aborted) setError('体験申込みを取得できませんでした。')
@@ -702,8 +622,10 @@ function TrialReceiptLink({ memberId, storeId }: { memberId: string; storeId: st
   const linkReceipt = async () => {
     if (!receipt || linking) return
     setLinking(true)
+    onSaving(true)
     setError('')
     try {
+      if (!await saveProfile()) return
       const response = await fetch('/api/admin/marketing/receipts', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -712,49 +634,61 @@ function TrialReceiptLink({ memberId, storeId }: { memberId: string; storeId: st
       if (!response.ok) throw new Error()
       setReceipts([])
       setLinked(true)
+      await details.mutate()
     } catch {
       setError('紐づけできませんでした。再読み込みしてください。')
     } finally {
+      onSaving(false)
       setLinking(false)
     }
   }
 
   const decide = async (next: string) => {
-    if (linking || next === outcome) return
-    setLinking(true)
+    if (linking || deciding || next === outcome) return
+    setDeciding(true)
+    onSaving(true)
     setError('')
     try {
+      if (!await saveProfile()) return
       const response = await fetch('/api/admin/marketing/receipts', {
         method: 'PATCH', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ memberId, storeId, outcome: next, previous: outcome }),
       })
       if (!response.ok || (await response.json()).outcome !== next) throw new Error()
-      setOutcome(next)
+      setReceiptOutcome(next)
+      await details.mutate(current => current ? { ...current, outcome: next } : current, { revalidate: false })
     } catch {
       setError('結果を保存できませんでした。再読み込みして入会状況をご確認ください。')
     } finally {
-      setLinking(false)
+      onSaving(false)
+      setDeciding(false)
     }
   }
-  if (linked) return (
-    <fieldset className="mx-5 mb-4 min-w-0" disabled={linking}>
-      <legend className="mb-2 text-sm font-semibold">体験結果</legend>
-      <div className="grid grid-cols-3 gap-2">
-        {[['enrolled','入会'], ['considering','検討中'], ['declined','見送り']].map(([key, label]) => (
-          <button key={key} type="button" aria-pressed={outcome === key} onClick={() => decide(key)}
-            className={`min-h-11 rounded-lg border text-sm font-semibold ${outcome === key
-              ? 'border-brand-600 bg-brand-600 text-white' : 'border-border-strong text-text-secondary'}`}>
-            {outcome === key && <span aria-hidden="true">✓ </span>}{label}
-          </button>
-        ))}
-      </div>
-      {error && <p role="alert" className="mt-2 text-sm text-red-700">{error}</p>}
-      {linking && <p role="status" className="mt-2 text-sm">保存中…</p>}
-    </fieldset>
-  )
-  if (!receipts.length && !error) return null
+  if (!linked && !details.data && !receipts.length && !error) return null
   return (
-    <div className="mx-5 mb-4 space-y-2">
+    <div className="space-y-3">
+      {(linked || details.data) && (
+        <fieldset className="min-w-0" disabled={linking || deciding}>
+          <legend className="mb-1.5 ml-2 text-sm font-semibold text-text-secondary">体験結果</legend>
+          <div className="grid grid-cols-3 gap-2">
+            {[['enrolled','入会'], ['considering','検討中'], ['declined','見送り']].map(([key, label]) => (
+              <button key={key} type="button" aria-pressed={outcome === key} onClick={() => decide(key)}
+                className={`min-h-11 rounded-xl border text-base font-medium ${outcome === key
+                  ? 'border-brand-600 bg-brand-600 text-white' : 'border-border-subtle bg-surface-raised text-text-primary'}`}>
+                {outcome === key && <span aria-hidden="true">✓ </span>}{label}
+              </button>
+            ))}
+          </div>
+          {deciding && <p role="status" className="mt-2 text-sm text-text-secondary">保存中…</p>}
+          {outcome === 'enrolled' && !deciding && (
+            <Link prefetch={false} href={`/admin/members/${memberId}/history${isUncontracted ? '?register=1' : ''}`}
+              className="mt-3 flex min-h-12 items-center justify-center gap-2 rounded-xl bg-brand-600 px-3 text-base font-semibold text-white">
+              {isUncontracted ? '月額プランを登録' : '月額プラン'}
+              <Icon name="chevronRight" size={18} />
+            </Link>
+          )}
+        </fieldset>
+      )}
       {receipts.length > 0 && (
         <label className="block">
           <FieldLabel label="体験申込み" />
@@ -762,7 +696,7 @@ function TrialReceiptLink({ memberId, storeId }: { memberId: string; storeId: st
             name="receipt"
             value={receipt}
             onChange={e => { setReceipt(e.target.value); setError('') }}
-            disabled={linking}
+            disabled={linking || deciding}
             className="h-12 w-full min-w-0 truncate rounded-lg border border-border-strong bg-surface-base px-3 text-base text-text-primary focus:border-brand-500"
           >
             <option value="">選択してください</option>
@@ -773,7 +707,7 @@ function TrialReceiptLink({ memberId, storeId }: { memberId: string; storeId: st
         </label>
       )}
       {receipt && receipts.length > 0 && (
-        <Button type="button" onClick={linkReceipt} disabled={linking} className="min-h-11 w-full">
+        <Button type="button" onClick={linkReceipt} disabled={linking || deciding} className="min-h-11 w-full">
           {linking ? '紐づけ中…' : '紐づける'}
         </Button>
       )}
@@ -782,13 +716,10 @@ function TrialReceiptLink({ memberId, storeId }: { memberId: string; storeId: st
   )
 }
 
-function Section({ title, description, children }: { title: string; description?: string; children: React.ReactNode }) {
+function Section({ title, children }: { title: string; children: React.ReactNode }) {
   return (
     <div className="space-y-5">
-      <div>
-        <h2 className="text-base font-semibold text-text-primary">{title}</h2>
-        {description && <p className="mt-1 text-sm text-text-secondary">{description}</p>}
-      </div>
+      <h3 className="text-base font-semibold text-text-primary">{title}</h3>
       {children}
     </div>
   )
@@ -796,7 +727,7 @@ function Section({ title, description, children }: { title: string; description?
 
 function FieldLabel({ label, required, unit }: { label: string; required?: boolean; unit?: string }) {
   return (
-    <span className="block text-sm font-normal text-text-secondary mb-2">
+    <span className="block text-base text-text-primary mb-1.5">
       {label}{unit ? `（${unit}）` : ''}{required && <span className="text-red-500"> *</span>}
     </span>
   )
@@ -834,7 +765,7 @@ function TextField({
         required={required}
         min={type === 'number' ? '0' : undefined}
         step={type === 'number' ? '0.1' : undefined}
-        className="w-full px-3 py-3 border border-border-strong rounded-lg focus:ring-2 focus:ring-brand-500 focus:border-brand-500"
+        className="w-full min-h-11 px-3 py-2 text-base border border-border-subtle rounded-xl focus:ring-2 focus:ring-brand-500 focus:border-brand-500"
         placeholder={placeholder}
       />
     </label>
@@ -866,8 +797,8 @@ function TextArea({
         value={value}
         onChange={onChange || ((e) => onValue?.(name, e.target.value))}
         required={required}
-        rows={4}
-        className="w-full px-3 py-3 border border-border-strong rounded-lg focus:ring-2 focus:ring-brand-500 focus:border-brand-500"
+        rows={name === 'basicMemo' ? 9 : 2}
+        className="w-full min-h-11 px-3 py-2 text-base border border-border-subtle rounded-xl focus:ring-2 focus:ring-brand-500 focus:border-brand-500"
         placeholder={placeholder}
       />
     </label>
@@ -897,7 +828,7 @@ function SelectField({
         value={value}
         onChange={onChange}
         required={required}
-        className="w-full px-3 py-3 border border-border-strong rounded-lg focus:ring-2 focus:ring-brand-500 focus:border-brand-500"
+        className="w-full min-h-11 px-3 py-2 text-base border border-border-subtle rounded-xl focus:ring-2 focus:ring-brand-500 focus:border-brand-500"
       >
         {children}
       </select>
@@ -917,9 +848,9 @@ function ChoiceGroup({ label, name, value, options, onValue, required }: { label
               name={name}
               checked={value === option.value}
               onChange={() => onValue(name, option.value)}
-              className="w-5 h-5 text-brand-600 border-border-strong focus:ring-brand-500"
+              className="shrink-0 w-5 h-5 text-brand-600 border-border-strong focus:ring-brand-500"
             />
-            <span className="text-sm text-text-primary">{option.label}</span>
+            <span className="text-base text-text-primary">{option.label}</span>
           </label>
         ))}
       </div>
@@ -938,9 +869,9 @@ function CheckGroup({ label, name, values, options, onToggle, required }: { labe
               type="checkbox"
               checked={values.includes(option.value)}
               onChange={() => onToggle(name, option.value)}
-              className="w-5 h-5 text-brand-600 border-border-strong rounded-lg focus:ring-brand-500"
+              className="shrink-0 w-5 h-5 text-brand-600 border-border-strong rounded-lg focus:ring-brand-500"
             />
-            <span className="text-sm text-text-primary">{option.label}</span>
+            <span className="text-base text-text-primary">{option.label}</span>
           </label>
         ))}
       </div>

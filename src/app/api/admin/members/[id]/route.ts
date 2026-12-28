@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 export const dynamic = 'force-dynamic'
 import { supabaseAdmin } from '@/lib/supabase'
 import { getAuthenticatedUser, createErrorResponse, createSuccessResponse } from '@/lib/api-utils'
+import { countsAsMember, japanDate } from '@/lib/membership-ledger'
 import { applyCurrentMembership } from '@/lib/membership-utils'
 
 type MembershipHistoryStatus = {
@@ -132,8 +133,12 @@ export async function GET(
       exerciseCount: (session.training_exercises || []).length,
     }))
 
+    const today = japanDate()
+    const history = (histories || []) as MembershipHistoryStatus[]
     return createSuccessResponse({
-      ...applyCurrentMembership(member, (histories || []) as MembershipHistoryStatus[]),
+      ...applyCurrentMembership(member, history, today),
+      nextPlanStart: history.find(row => row.start_date > today && countsAsMember(row, today))?.start_date ?? null,
+      ...(historyError ? { planUnavailable: true } : {}),
       lifestyle_settings: lifestyleSettings,
       diet_support_enabled: dietSupportEnabled,
       push_subscription_count: pushSubscriptionCount,

@@ -9,6 +9,7 @@ import { sendPushNotificationToUser } from '@/lib/push'
 import { runBackgroundTask } from '@/lib/background-task'
 import { createReservationCalendarEvent, markCalendarCreatePending } from '@/lib/reservation-calendar-sync'
 import { findBookingStore, findTrainerBookingConflict } from '@/lib/booking-store'
+import { resolveTrialBooking } from '@/lib/booking-trial'
 import { getReservationStoreName } from '@/lib/reservation-store'
 
 export async function POST(request: NextRequest) {
@@ -96,6 +97,29 @@ export async function POST(request: NextRequest) {
     // Handle blocked time vs trial vs regular reservation
     let clientUser = null
     let generatedTitle = ''
+    let trialLink: { trial_user_id: string | null; public_trial_receipt: string | null } | undefined
+    let mergedNotes = notes || null
+
+    if (body.trialUserId !== undefined || body.trialReceipt !== undefined) {
+      if (token || !user.isAdmin || request.headers.get('sec-fetch-site') === 'cross-site') {
+        return NextResponse.json({ error: '管理者権限が必要です' }, { status: 403 })
+      }
+      if (clientId !== 'TRIAL' || !request.headers.get('content-type')?.startsWith('application/json') ||
+          ![selectedStore.id, calendarId].includes(body.calendarId) || (notes != null && typeof notes !== 'string')) {
+        return NextResponse.json({ error: '体験予約の内容を確認してください' }, { status: 400 })
+      }
+      try {
+        const person = await resolveTrialBooking(selectedStore.id, body)
+        if (!person) {
+          return NextResponse.json({ error: '体験者を選び直してください' }, { status: 409 })
+        }
+        trialLink = { trial_user_id: person.trial_user_id, public_trial_receipt: person.public_trial_receipt }
+        generatedTitle = `体験 - ${person.name}`
+        mergedNotes = `[体験] ${person.name}${notes ? ` - ${notes}` : ''}`
+      } catch {
+        return NextResponse.json({ error: '体験者を確認できません。再度お試しください' }, { status: 503 })
+      }
+    }
 
     let trainerName: string | null = null
     let trainerCalendarEmail: string | null = null
@@ -116,8 +140,7 @@ export async function POST(request: NextRequest) {
         }
       }
     } else if (clientId === 'TRIAL') {
-      // For trial reservation, use provided title from request
-      generatedTitle = body.title || '体験予約'
+      if (!trialLink) generatedTitle = body.title || '体験予約'
     } else if (clientId === 'GUEST') {
       // For guest reservation, use provided title from request
       generatedTitle = body.title || 'ゲスト予約'
@@ -363,10 +386,6 @@ export async function POST(request: NextRequest) {
 
     const calendarDebug = 'queued after DB save'
 
-    // Create reservation
-    // Store notes as-is from user input. If empty, store null.
-    const mergedNotes = notes || null
-
     // For TRAINING type: create one reservation per trainer on their store's calendar
     if (clientId === 'TRAINING' && body.trainingTrainerIds && body.trainingTrainerIds.length > 0) {
       const { data: trainingTrainers } = await supabaseAdmin
@@ -505,6 +524,7 @@ export async function POST(request: NextRequest) {
 
     const reservationData = {
       client_id: (clientId === 'BLOCKED' || clientId === 'TRIAL' || clientId === 'GUEST') ? null : clientUser!.id,
+      ...trialLink,
       title: generatedTitle,
       start_time: startDateTime.toISOString(),
       end_time: endDateTime.toISOString(),
@@ -612,7 +632,7 @@ export async function POST(request: NextRequest) {
         endTime: endDateTime.toISOString(),
         clientName: clientNameForCalendar,
         clientEmail: clientEmailForCalendar,
-        notes: notes || undefined,
+        notes: mergedNotes || undefined,
         calendarId,
         memberCalendarEmail: clientUser?.google_calendar_email || null,
         trainerCalendarEmail,

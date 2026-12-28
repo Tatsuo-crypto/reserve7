@@ -8,7 +8,7 @@ import { authOptions } from '@/lib/auth-config'
 import { getStoreDisplayName, getUserStoreId, isAdmin } from '@/lib/auth-utils'
 import { PLAN_LIST } from '@/lib/constants'
 import { applyCurrentMembership } from '@/lib/membership-utils'
-import { japanDate } from '@/lib/membership-ledger'
+import { countsAsMember, japanDate } from '@/lib/membership-ledger'
 
 type MembershipHistoryStatus = {
   user_id: string
@@ -140,7 +140,7 @@ export async function GET(request: NextRequest) {
 
     // Build base query
     const withTrials = compact && !allStores && !dietOnly && user.isAdmin && searchParams.get('trials') === 'true'
-    const listCompactMemberSelect = 'id, full_name, plan, status, store_id, created_at, billing_start_month' + (withTrials ? ', registration_source' : '')
+    const listCompactMemberSelect = 'id, full_name, plan, status, store_id, created_at, billing_start_month' + (withTrials ? ', registration_source, customer_stage, gender' : '')
     const dietCompactMemberSelect = 'id, full_name, plan, status, store_id, created_at, lifestyle_settings!left(visible_tabs)'
     const fullMemberSelect = 'id, full_name, email, plan, status, store_id, shared_calendar_store_ids, monthly_fee, transfer_day, billing_start_month, created_at, memo, access_token, online_reminder_enabled, push_notification_enabled, birth_date, age, gender, height_cm, activity_level, target_weight_kg, lifestyle_settings!left(visible_tabs)'
     const memberSelect = compact ? (dietOnly ? dietCompactMemberSelect : listCompactMemberSelect) : fullMemberSelect
@@ -276,9 +276,39 @@ export async function GET(request: NextRequest) {
     }))
 
     if (withTrials) {
-      const { data, error } = await supabaseAdmin.rpc('marketing_trial_people', { p_store: user.storeId, p_member: null })
-      const trials = Array.isArray(data) && !error ? data : null
-      return NextResponse.json({ data: { members: membersWithStores, stores, trials } },
+      const { data, error } = await supabaseAdmin.rpc('trial_member_roster', { p_store: user.storeId })
+      const ready = !error && Array.isArray(data?.trials) && Array.isArray(data?.enrolled)
+      const enrolled = new Set<string>(ready ? data.enrolled : [])
+      // A future start is already registered even while the current snapshot is 未契約.
+      // Scope the extra read to enrolled applicants without an active plan in this store.
+      const awaitingStart = membersWithStores.filter(member =>
+        member.store_id === user.storeId && enrolled.has(member.id) &&
+        member.status === 'active' && (!member.plan || member.plan === '未契約'))
+      const nextStarts = new Map<string, string>()
+      let futureUnavailable = false
+      if (awaitingStart.length) {
+        const future = await runSupabaseQuery(signal => supabaseAdmin.from('membership_history')
+          .select('user_id, start_date, status, plan')
+          .in('user_id', awaitingStart.map(member => member.id))
+          .gt('start_date', today).eq('status', 'active')
+          .order('start_date', { ascending: true }).abortSignal(signal))
+        futureUnavailable = !!future.error
+        for (const row of future.data ?? []) {
+          if (!nextStarts.has(row.user_id) && countsAsMember(row, today)) nextStarts.set(row.user_id, row.start_date)
+        }
+      }
+      const members = membersWithStores.map(member => ({
+        ...member, enrolled: member.store_id === user.storeId && enrolled.has(member.id),
+        nextPlanStart: nextStarts.get(member.id) ?? null,
+        ...(futureUnavailable && enrolled.has(member.id) ? { planUnavailable: true } : {}),
+      }))
+      // Only the work list expires. Preserve historical records and the full booking picker.
+      const trials = ready
+        ? data.trials.filter((person: { memberId: string | null; receipt: string | null; outcome: string | null; trialDate: string | null }) =>
+            (person?.memberId || person?.receipt) && !person.outcome
+            && (person.trialDate === null || person.trialDate >= today))
+        : null
+      return NextResponse.json({ data: { members, stores, trials, trialStoreId: user.storeId } },
         { headers: { 'Cache-Control': 'private, no-store', Vary: 'Cookie' } })
     }
     return createSuccessResponse({ members: membersWithStores, stores })
@@ -311,7 +341,7 @@ export async function POST(request: NextRequest) {
       return createErrorResponse('管理者権限が必要です', 403)
     }
 
-    const { fullName, email, googleCalendarEmail, plan, status, memo, storeId, monthlyFee, startMonth, registrationDate, onlineReminderEnabled, pushNotificationEnabled, birthDate, gender, heightCm, activityLevel, targetWeightKg, allowDuplicateName, receipt } = await request.json()
+    const { fullName, email, googleCalendarEmail, plan, status, memo, storeId, monthlyFee, startMonth, registrationDate, onlineReminderEnabled, pushNotificationEnabled, birthDate, gender, heightCm, activityLevel, targetWeightKg, allowDuplicateName, receipt, manualTrial } = await request.json()
 
     // Validation
     // 名前とメールアドレスは任意（空欄の場合はダミー値を設定）
@@ -323,6 +353,16 @@ export async function POST(request: NextRequest) {
     const fee = monthlyFee === undefined || monthlyFee === null || monthlyFee === '' ? (plan ? null : 0) : Number(monthlyFee)
     if (fee === null || !Number.isInteger(fee) || fee < 0 || fee > 2147483647) {
       return createErrorResponse('月額費用を0以上の整数で入力してください', 400)
+    }
+    if (manualTrial !== undefined) {
+      if (storeId !== user.storeId || request.headers.get('sec-fetch-site') === 'cross-site'
+        || !request.headers.get('content-type')?.startsWith('application/json')) {
+        return createErrorResponse('店舗を確認してください。', 403)
+      }
+      if (manualTrial !== true || receipt !== undefined || typeof fullName !== 'string' || !fullName.trim()
+        || plan || fee !== 0 || startMonth || status !== 'active') {
+        return createErrorResponse('体験者の登録内容を確認してください。', 400)
+      }
     }
     if (receipt !== undefined && (typeof receipt !== 'string' || !/^[A-Z0-9-]{4,40}$/i.test(receipt)
       || typeof fullName !== 'string' || !fullName.trim() || allowDuplicateName || plan || fee !== 0 || startMonth
@@ -378,6 +418,7 @@ export async function POST(request: NextRequest) {
     // Set default name if not provided
     const finalFullName = fullName || '氏名未設定'
     const finalStatus = status || 'active'
+    const trialAppliedOn = manualTrial === true ? japanDate() : null
 
     const insertData = {
       full_name: finalFullName,
@@ -386,10 +427,11 @@ export async function POST(request: NextRequest) {
       password_hash: '', // トークンベース認証のためパスワードは不要
       plan: plan || null,
       status: finalStatus,
+      ...(trialAppliedOn ? { customer_stage: 'trial', trial_applied_on: trialAppliedOn } : {}),
       store_id: storeId,
       monthly_fee: fee,
       billing_start_month: startMonth ? `${startMonth}-01` : null,
-      created_at: registrationDate || new Date().toISOString(),
+      created_at: trialAppliedOn || registrationDate || new Date().toISOString(),
       memo: memo || null,
       role: 'CLIENT',
       online_reminder_enabled: onlineReminderEnabled === true,

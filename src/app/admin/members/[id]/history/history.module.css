@@ -1,0 +1,38 @@
+.editor {
+  width: min(100% - 16px, 28rem);
+  max-width: 100%;
+  max-height: 94dvh;
+  overflow-y: auto;
+  border-radius: 20px;
+  padding: 0;
+  margin: auto;
+  color: rgb(var(--color-text-primary));
+  background: #f5f5f7;
+  overscroll-behavior: contain;
+}
+
+.editor::backdrop {
+  background: rgb(0 0 0 / 30%);
+}
+
+.editor input:is([type=month], [type=date]) {
+  appearance: none;
+}
+
+.editor :is(button, input, summary, textarea):focus {
+  outline: none;
+}
+
+.editor :is(button, input, summary, textarea):focus-visible {
+  outline: 2px solid #15805f;
+  outline-offset: 2px;
+}
+
+.editor dialog button:focus-visible {
+  border-radius: 12px;
+  outline-offset: -3px;
+}
+
+.editor dialog[data-pointer] button:focus-visible {
+  outline: none;
+}

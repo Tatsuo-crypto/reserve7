@@ -65,7 +65,7 @@ async function run() {
 
 async function mockApi(context) {
   const stores = shops.map(({ id, name }) => ({ id, name }))
-  const state = { outcomes: {}, created: [], linked: [], saved: {}, patches: [], errors: [], unavailable: false }
+  const state = { outcomes: {}, dates: {}, created: [], linked: [], saved: {}, patches: [], errors: [], unavailable: false }
   const response = (url, method, body) => {
     const { pathname, searchParams } = url
     const memberId = searchParams.get('memberId')
@@ -76,13 +76,44 @@ async function mockApi(context) {
       case 'GET /api/admin/diet-updates': return { unreadCount: 0, unreadMemberIds: [] }
       case 'GET /api/admin/stores':
       case 'GET /api/admin/stores/options': return { stores }
+      case 'GET /api/admin/trainers': return { trainers: [] }
+      case 'GET /api/shifts': return { shifts: [] }
+      case 'GET /api/admin/reservations/trials':
+        assert.equal(storeId, state.jump.storeId)
+        return { options: [
+          { name: '架空 同名', label: '架空 同名 末尾S-111', trialUserId: id(15) },
+          { name: '架空 同名', label: '架空 同名 末尾S-222', trialReceipt: 'S-222' },
+        ] }
       case 'GET /api/admin/members':
+        if (state.upcoming) return { data: { members: [
+          { id: id(11), full_name: '架空 登録済み', status: 'active', customer_stage: 'trial', plan: '未契約', enrolled: true, nextPlanStart: '2027-01-01' },
+          { id: id(14), full_name: '架空 未登録', status: 'active', customer_stage: 'trial', plan: '未契約', enrolled: true },
+          { id: id(15), full_name: '架空 在籍', status: 'active', plan: '月4回', gender: 'female' },
+          { id: id(16), full_name: '架空 休会', status: 'suspended', plan: '休会', gender: 'male' },
+        ], trials: [] } }
+        if (state.jump) return { data: { members: [], trialStoreId: state.jump.storeId, trials: [
+          { memberId: id(15), name: '架空 同名', receipt: 'S-111', trialDate: null },
+          { memberId: null, name: '架空 同名', receipt: 'S-222', trialDate: null },
+          { memberId: id(16), name: '架空 前日', trialDate: '2026-12-27' },
+          { memberId: id(17), name: '架空 本日', trialDate: '2026-12-28' },
+        ] } }
         return { data: { members: [], trials: shops.filter(shop => shop.key === state.store).map(shop => ({
           name: shop.applicant, date: shop.date, receipt: shop.receipt, memberId: shop.member, outcome: state.outcomes[shop.member] ?? null,
+          trialDate: state.dates[shop.member]?.trialDate ?? null, trialTime: state.dates[shop.member]?.trialTime,
         })) } }
+      case 'GET /api/admin/trial-date':
+        return { trial: state.dates[memberId] ? {
+          ...state.dates[memberId], outcome: state.outcomes[memberId] ?? null,
+          source: memberId === id(13) && !state.linked.length ? null : storeId === shops[0].id ? 'maps' : 'ads',
+        } : null }
+      case 'PATCH /api/admin/trial-date':
+        assert.equal(body.storeId, shops.find(shop => shop.member === body.memberId).id)
+        assert.equal(state.dates[body.memberId].booked, false)
+        state.dates[body.memberId].trialDate = body.trialDate
+        return { success: true }
       case 'PATCH /api/admin/marketing/receipts':
         assert.equal(body.previous, state.outcomes[body.memberId] ?? null)
-        assert.equal(body.storeId, shops.find(shop => shop.member === body.memberId).id)
+        assert.equal(body.storeId, body.memberId === id(13) ? shops[0].id : shops.find(shop => shop.member === body.memberId).id)
         state.outcomes[body.memberId] = body.outcome
         return { outcome: body.outcome }
       case 'GET /api/admin/marketing/receipts': {
@@ -90,7 +121,7 @@ async function mockApi(context) {
         assert(shop)
         if (memberId && memberId !== id(13)) assert.equal(memberId, shop.member)
         const linked = memberId && (memberId !== id(13) || state.linked.length > 0)
-        return { linked: !!linked, outcome: state.outcomes[memberId] ?? null, receipts: linked ? [] : [
+        return { linked: !!linked, outcome: linked ? state.outcomes[memberId] ?? null : null, receipts: linked ? [] : [
           { name: shop.applicant, date: shop.date, receipt: shop.receipt },
           { name: shop.applicant, date: '2026-03-06', receipt: shop.receipt.replace('001', '002') },
         ] }
@@ -107,6 +138,7 @@ async function mockApi(context) {
       case 'GET /api/lifestyle/settings':
         return { data: { habit_targets: state.saved[searchParams.get('userId')] ?? { steps: 8000, counseling_profile: { job: '検証用' } } } }
       case 'POST /api/lifestyle/settings':
+        if (state.saveFails) return { success: false }
         state.saved[body.userId] = body.habit_targets
         return { success: true }
       case 'GET /api/admin/marketing/conversion':
@@ -116,7 +148,7 @@ async function mockApi(context) {
       const person = pathname.split('/').pop()
       const shop = person === id(13) ? shops[0] : shops.find(s => s.member === person)
       assert(shop)
-      return { data: { id: person, store_id: shop.id, full_name: shop.applicant, created_at: shop.date, email: 'fixture@example.invalid' } }
+      return { data: { id: person, nextPlanStart: state.upcoming ? '2027-01-01' : null, store_id: shop.id, full_name: shop.applicant, created_at: shop.date, email: 'fixture@example.invalid' } }
     }
     throw new Error('Unmocked API: ' + method + ' ' + pathname)
   }
@@ -161,13 +193,16 @@ function conversion(state) {
 }
 
 async function checkMobile(page, state, width) {
-  const { expect } = require('@playwright/test')
+  const expect = require('@playwright/test').expect.configure({ timeout: 15000 })
   page.setDefaultTimeout(15000)
   const receipt = page.locator('select[name=receipt]')
   const fullName = page.locator('input[name=fullName]')
   const store = page.locator('select[name=storeId]')
   const route = page.locator('select[name=route]')
   const reason = page.locator('select[name=gymReason]')
+  const marketing = page.getByRole('group', { name: 'マーケティング' })
+  const startReason = page.locator('textarea[name=startReason]')
+  const goal = page.locator('textarea[name=changeGoal]')
   const shoot = async (name, focus) => {
     await page.evaluate(async () => { await document.fonts.ready })
     if (focus) await focus.evaluate(el => el.scrollIntoView({ block: 'center', behavior: 'instant' }))
@@ -175,7 +210,37 @@ async function checkMobile(page, state, width) {
     assert.deepEqual(state.errors, [])
     await page.screenshot({ path: path.join(out, name + '-' + width + '.png'), animations: 'disabled' })
   }
+  await page.clock.install({ time: new Date('2026-12-28T23:59:00+09:00') })
+  state.jump = { storeId: '77439c86-679a-409a-8000-2e5297e5c0e8' }
+  await page.context().addCookies([{ name: 'admin_store_preference', value: state.jump.storeId, url: baseURL }])
+  for (const key of [id(15), 'S-222']) {
+    await page.goto('/admin/members')
+    const list = page.getByRole('region', { name: '体験者', exact: true })
+    await expect(list.getByText('日程未定')).toHaveCount(2)
+    await expect(list).toContainText('体験（12/28）')
+    await expect(list).not.toContainText('架空 前日')
+    await shoot('pending', list)
+    await expect(list.getByRole('link').filter({ hasText: 'S-111' })).toHaveAttribute('href', '/admin/members/' + id(15) + '/edit')
+    await list.getByRole('link').filter({ hasText: key === id(15) ? /^日程未定$/ : 'S-222' }).click()
+    await expect(page.locator('#bookingStore')).toHaveValue(state.jump.storeId)
+    await expect(page.locator('#trialChoice')).toHaveValue(key)
+    await expect(page.locator('#startTime')).toHaveValue('')
+    await expect(page.getByRole('button', { name: '予約作成' })).toBeDisabled()
+    await shoot(key === id(15) ? 'book-person' : 'book-receipt', page.locator('#trialChoice'))
+    await page.locator('#startTime').fill('2026-12-29T11:00')
+    await expect(page.getByRole('button', { name: '予約作成' })).toBeEnabled()
+  }
+  await page.goto('/admin/members')
+  const pending = page.getByRole('region', { name: '体験者', exact: true })
+  await expect(pending).toContainText('体験（12/28）')
+  await page.clock.fastForward(61000)
+  await expect(pending).not.toContainText('架空 本日')
+  await expect(pending.getByText('日程未定')).toHaveCount(2)
+  await shoot('after-midnight', pending)
+  state.jump = null
+  await page.context().clearCookies()
   for (const shop of shops) {
+    state.dates[shop.member] = { trialDate: null, booked: false }
     await page.goto('/admin/members/new')
     await expect(receipt).toBeVisible()
     await fullName.fill('手入力')
@@ -200,6 +265,21 @@ async function checkMobile(page, state, width) {
     assert.equal(created.receipt, shop.receipt)
     assert.equal(created.fullName, shop.applicant)
     assert.equal(created.plan, null)
+    const day = page.locator('input[name="trialDate"]')
+    await expect(day).toBeEditable()
+    await day.fill('2027-01-04')
+    await expect.poll(() => state.dates[shop.member].trialDate).toBe('2027-01-04')
+    state.dates[shop.member] = { trialDate: '2027-01-06', trialTime: '11:30', booked: true }
+    await page.reload()
+    await expect(page.getByRole('group', { name: 'カウンセリング' }).getByRole('button')).toHaveCount(6)
+    await expect(page.getByRole('link', { name: '集客表を見る' })).toHaveAttribute('href', '/admin/marketing')
+    await expect(day).toHaveCount(0)
+    await expect(page.locator('time[datetime="2027-01-06T11:30:00+09:00"]')).toContainText('11:30')
+    await expect(marketing).toContainText('申込経路')
+    await expect(marketing.locator('span').filter({ hasText: shop.key === 'sekimae' ? /^Googleマップ$/ : /^Google広告$/ })).toBeVisible()
+    await expect(marketing.getByRole('combobox')).toHaveCount(2)
+    await expect(startReason).toHaveCount(0)
+    await expect(goal).toHaveCount(0)
     await expect(route).toHaveValue('')
     await expect(reason).toHaveValue('')
     await route.selectOption(shop.route)
@@ -211,8 +291,16 @@ async function checkMobile(page, state, width) {
     assert.equal(saved.counseling_profile.job, '検証用')
     assert.equal(saved.counseling_profile.route, shop.route)
     assert.equal(saved.counseling_profile.gymReason, shop.reason)
-    assert.equal(state.patches.at(-1).memberId, shop.member)
+    assert.equal(state.patches.length, 0, 'Counseling answers must not rewrite the member record')
     await shoot('counseling-' + shop.key, route)
+    await page.getByRole('button', { name: '目的・悩み・目標' }).click()
+    await expect(marketing).toHaveCount(0)
+    await startReason.fill('運動する時間が減った')
+    await goal.fill('体力をつけたい')
+    await expect(page.getByText('自動保存済み', { exact: true })).toBeVisible()
+    await shoot('goals-' + shop.key, startReason)
+    assert.equal(state.saved[shop.member].counseling_profile.startReason, '運動する時間が減った')
+    assert.equal(state.saved[shop.member].counseling_profile.changeGoal, '体力をつけたい')
     await page.reload()
     await expect(route).toHaveValue(shop.route)
     await expect(reason).toHaveValue(shop.reason)
@@ -220,6 +308,10 @@ async function checkMobile(page, state, width) {
     await page.goto('/admin/members')
     const trial = page.getByRole('region', { name: '体験者', exact: true }).getByRole('link')
     await expect(trial).toContainText(shop.applicant)
+    await expect(trial).toContainText('体験（1/6） 11:30')
+    state.dates[shop.member].trialDate = '2027-01-07'
+    await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true })))
+    await expect(trial).toContainText('体験（1/7）')
     await shoot('intake-' + shop.key, trial)
     const before = state.created.length
     await trial.click()
@@ -229,17 +321,73 @@ async function checkMobile(page, state, width) {
       const button = page.getByRole('button', { name, exact: true })
       await button.click()
       await expect(button).toHaveAttribute('aria-pressed', 'true')
+      const register = page.getByRole('link', { name: '月額プランを登録' })
+      if (name === '入会') await expect(register).toHaveAttribute('href', '/admin/members/' + shop.member + '/history?register=1')
+      else await expect(register).toHaveCount(0)
     }
+    const checkFinished = async () => {
+      await page.goto('/admin/members')
+      await expect(page.getByText('現在の在籍者', { exact: true })).toBeVisible()
+      await expect(trial).toHaveCount(0)
+    }
+    await page.getByRole('button', { name: '会話メモ' }).click()
+    await page.locator('textarea[name=basicMemo]').fill('保存直前の記録')
+    await page.getByRole('button', { name: '一覧へ' }).first().click()
     await selectOutcome('検討中')
+    assert.equal(state.saved[shop.member].counseling_profile.basicMemo, '保存直前の記録')
+    await checkFinished()
+    await page.goto('/admin/members/' + shop.member + '/edit')
+    await expect(page.getByRole('button', { name: '検討中', exact: true })).toHaveAttribute('aria-pressed', 'true')
     await selectOutcome(shop.key === 'sekimae' ? '入会' : '見送り')
     await shoot('outcome-' + shop.key, page.getByRole('group', { name: '体験結果' }))
     await page.reload()
     await expect(page.getByRole('button', { name: shop.key === 'sekimae' ? '入会' : '見送り', exact: true })).toHaveAttribute('aria-pressed', 'true')
+    await checkFinished()
     assert.equal(before, state.created.length)
   }
+  state.upcoming = true
+  await page.goto('/admin/members')
+  const joined = page.getByRole('region', { name: '入会済み' }).getByRole('link')
+  await expect(joined).toHaveCount(2)
+  await expect(joined.first()).toHaveAttribute('href', '/admin/members/' + id(14) + '/history?register=1')
+  await expect(joined.last()).toHaveAttribute('href', '/admin/members/' + id(11) + '/history')
+  await expect(joined.last()).toContainText('1月から登録済み')
+  await shoot('registered', joined.first())
+  await page.getByRole('button', { name: '休会', exact: true }).click()
+  await expect(joined).toHaveCount(0)
+  await expect(page.getByRole('link', { name: /架空 休会/ })).toBeVisible()
+  await page.getByRole('button', { name: '全員', exact: true }).click()
+  await page.getByRole('searchbox', { name: '氏名で検索' }).fill('架空在籍')
+  await expect(page.getByRole('link', { name: /架空 在籍/ })).toBeVisible()
+  await expect(page.getByRole('link', { name: /架空 休会/ })).toHaveCount(0)
+  await page.goto('/admin/members/' + id(11) + '/edit')
+  await expect(page.getByRole('link', { name: '月額プラン', exact: true })).toHaveAttribute('href', '/admin/members/' + id(11) + '/history')
+  await expect(page.getByRole('link', { name: '月額プランを登録' })).toHaveCount(0)
+  // A rejected autosave must keep the form and all answers available for retry.
+  state.saveFails = true
+  await reason.selectOption('その他')
+  await page.getByRole('link', { name: '月額プラン', exact: true }).click()
+  await expect(page.getByRole('button', { name: '再試行' })).toBeVisible()
+  await expect(page).toHaveURL(baseURL + '/admin/members/' + id(11) + '/edit')
+  await expect(reason).toHaveValue('その他')
+  state.saveFails = false
+  await page.getByRole('button', { name: '再試行' }).click()
+  await expect.poll(() => state.saved[id(11)].counseling_profile.gymReason).toBe('その他')
+  await reason.selectOption(shops[0].reason)
+  await expect.poll(() => state.saved[id(11)].counseling_profile.gymReason).toBe(shops[0].reason)
+  state.upcoming = false
   assert.equal(state.created.length, 2)
   assert.equal(state.linked.length, 0)
+  state.dates[id(13)] = { trialDate: '2027-01-05', booked: false }
   await page.goto('/admin/members/' + id(13) + '/edit')
+  const manualButton = page.getByRole('button', { name: '検討中', exact: true })
+  const previousEdits = state.patches.length
+  await manualButton.click()
+  await expect(manualButton).toHaveAttribute('aria-pressed', 'true')
+  assert.equal(state.outcomes[id(13)], 'considering')
+  await page.reload()
+  await expect(manualButton).toHaveAttribute('aria-pressed', 'true')
+  await expect(marketing).toContainText('—')
   await receipt.selectOption('S-002')
   const link = page.getByRole('button', { name: '紐づける' })
   await shoot('existing-member', link)
@@ -251,6 +399,9 @@ async function checkMobile(page, state, width) {
   await expect(route).toBeVisible()
   await expect(receipt).toHaveCount(0)
   assert(!state.saved[id(13)])
+  assert.equal(state.patches.length, previousEdits)
+  await expect(manualButton).toHaveAttribute('aria-pressed', 'true')
+  await expect(marketing.locator('span').filter({ hasText: /^Googleマップ$/ })).toBeVisible()
 
   await page.goto('/admin/marketing')
   const totals = async (applicants, enrolled, rate) => {
