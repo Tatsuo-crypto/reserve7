@@ -12,6 +12,6 @@ export function calendarMonthLayout(available: number, weeks: number) {
   const day = cell < 48 ? 10 : cell < 68 ? 12 : 16
   const padding = cell < 68 ? 0 : 2
   const gap = cell < 51 ? 0 : 1
-  const slot = Math.min(16, (cell - day - 2 * padding - (MAX_BOOKINGS - 1) * gap) / MAX_BOOKINGS)
+  const slot = Math.min(13, (cell - day - 2 * padding - (MAX_BOOKINGS - 1) * gap) / MAX_BOOKINGS)
   return { height, day, padding, gap, slot, fontSize: Math.min(9.5, Math.max(6, slot - 0.6)) }
 }

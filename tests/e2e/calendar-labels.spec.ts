@@ -1,9 +1,9 @@
 import { test, expect } from '@playwright/test'
 import { RESERVATION_STORES } from '../../src/lib/reservation-store'
-import { calendarLabelLayout } from '../../src/lib/calendar-label-layout'
+import { calendarLabelLayout, trialDayTitle } from '../../src/lib/calendar-label-layout'
 
 const [one, two] = RESERVATION_STORES
-const labels = ['長谷川10/10', '森下1/4', '佐々木10/10', '小笠原10/10', '上村2/10', '西島1/8', '長谷川10/10']
+const labels = ['長谷川10/10', '森下1/4', '佐々木10/10', '小笠原10/10', '上村2/10', '西島1/8', '長谷川10/10', '体験 - 架空 さくら']
 const examples = [...labels.map((label, index) => ({ label, day: 7 + index })), ...['小笠原10/10', '佐々木10/10', '勅使河10/10'].map(label => ({ label, day: 7 }))]
 
 test.use({ timezoneId: 'Asia/Tokyo', serviceWorkers: 'block' })
@@ -43,6 +43,11 @@ for (const width of [320, 375, 390, 460, 1280]) {
       await expect(chips).toHaveCount(examples.length)
       await page.evaluate(async () => { await document.fonts.ready })
       await expect(chips.filter({ hasText: '森下1/4' })).toHaveCount(1)
+      const trial = page.locator('[data-calendar-date="2026-12-14"] [data-calendar-reservation]')
+      await expect(trial).toHaveText('体験')
+      await expect(trial).not.toHaveAttribute('title', /架空|さくら/)
+      await expect(trial).toHaveCSS('border-radius', '3px')
+      await expect(trial).toHaveCSS('height', '13px')
       if (width === 320) {
         const longLabel = chips.filter({ hasText: '長谷川10/10' }).first()
         await expect(longLabel.locator('[data-calendar-label-line]')).toHaveCount(1)
@@ -90,11 +95,21 @@ for (const width of [320, 375, 390, 460, 1280]) {
         return legend.bottom - nav.top
       })).toBeLessThanOrEqual(-2)
       await page.screenshot({ path: testInfo.outputPath(`calendar-labels-${personal ? 'trainer' : 'admin'}-${width}.png`), fullPage: true })
+      await trial.click()
+      await expect(page.locator('[data-reservation-timeline]').getByText('体験 - 架空 さくら', { exact: true })).toBeVisible()
+      if (width === 390) await page.screenshot({ path: testInfo.outputPath(`calendar-day-${personal ? 'trainer' : 'admin'}.png`) })
       expect(writes).toEqual([])
       expect(errors).toEqual([])
     })
   }
 }
+
+test('trial detail uses the name on the booking or a linked client', () => {
+  expect(trialDayTitle({ title: '体験（架空 さくら）', clientFullName: '体験予約' })).toBe('体験（架空 さくら）')
+  expect(trialDayTitle({ title: '体験', clientFullName: '架空 さくら' })).toBe('体験（架空 さくら）')
+  expect(trialDayTitle({ title: '体験予約', clientFullName: '体験予約' })).toBe('体験予約')
+  expect(trialDayTitle({ title: '森下1/4' })).toBeUndefined()
+})
 
 test('labels use one line and shrink to fit the available space', () => {
   const measure = (text: string) => Array.from(text).length * 5

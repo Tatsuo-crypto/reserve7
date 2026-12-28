@@ -14,14 +14,15 @@ for (const width of [320, 390, 1280]) {
     await page.route('**/api/**', async route => {
       const url = new URL(route.request().url())
       if (url.pathname === '/api/calendar') {
-        const names = ['森下1/4', 'ゲスト\n三宅', '上村3/10', '西島4/7', '予約不可', '米谷1/4', '竹田2/4']
+        const names = ['森下1/4', 'ゲスト\n三宅', '上村3/10', '体験（架空 さくら）', '予約不可', '米谷1/4', '竹田2/4']
         const days = [{ day: 7, total: 7 }, { day: 8, total: 6 }, { day: 9, total: 5 }]
         const reservations = days.flatMap(({ day, total }) => names.slice(0, total).map((title, index) => ({
-          id: `${day}-${index}`, title,
+          id: `${day}-${index}`, title: day === 8 && index === 2 ? 'とても長い名前でも折り返さずに表示する予約の例3/10' : title,
           startTime: `2026-12-${String(day).padStart(2, '0')}T${String(index + 1).padStart(2, '0')}:00:00Z`,
           endTime: `2026-12-${String(day).padStart(2, '0')}T${String(index + 2).padStart(2, '0')}:00:00Z`,
           calendarId: RESERVATION_STORES[1].calendarId, trainerId: fixture.actor.id,
-          client: { id: index === 1 ? 'guest' : `member-${index}`, fullName: index === 1 ? '三宅' : title.replace(/\d+\/\d+$/, ''), plan: '月4回' },
+          client: index === 3 ? { id: 'trial', fullName: '体験予約', plan: null }
+            : { id: index === 1 ? 'guest' : `member-${index}`, fullName: index === 1 ? '三宅' : title.replace(/\d+\/\d+$/, ''), plan: '月4回' },
         })))
         return route.fulfill({ json: { data: { reservations, shifts: [], templates: [], trainers: [], weekStartsOn: 1 } } })
       }
@@ -38,6 +39,15 @@ for (const width of [320, 390, 1280]) {
     await expect(eighth.locator('[data-calendar-overflow]')).toHaveText('+2')
     await expect(ninth.locator('[data-calendar-reservation]')).toHaveCount(5)
     await expect(ninth.locator('[data-calendar-overflow]')).toHaveCount(0)
+    const trial = seventh.locator('[data-calendar-reservation]').last()
+    await expect(trial).toHaveText('体験')
+    await expect(trial).not.toHaveAttribute('title', /架空|さくら/)
+    const longLabel = eighth.locator('[data-calendar-label-line]').nth(2)
+    await expect(longLabel).toHaveCSS('white-space', 'nowrap')
+    await expect(longLabel).toHaveCSS('overflow', 'hidden')
+    await expect(longLabel).toHaveCSS('text-overflow', 'clip')
+    expect(await eighth.locator('[data-calendar-reservation]').evaluateAll(rows =>
+      new Set(rows.map(row => row.getBoundingClientRect().height)).size)).toBe(1)
     const guest = seventh.locator('[data-calendar-reservation]').filter({ hasText: '三宅' })
     await expect(guest).toHaveText('三宅')
     await expect(guest.locator('[data-calendar-label-line]')).toHaveCount(1)
@@ -71,6 +81,8 @@ for (const width of [320, 390, 1280]) {
     await page.screenshot({ path: testInfo.outputPath(`trainer-calendar-${width}.png`), fullPage: true })
     await seventh.locator('[data-calendar-overflow]').click()
     await expect(page.locator('[data-store-day-reservation]')).toHaveCount(7)
+    await expect(page.locator('[data-store-day-reservation]').filter({ hasText: '体験（架空 さくら）' })).toBeVisible()
+    if (width === 390) await page.screenshot({ path: testInfo.outputPath('trainer-store-trial-day.png') })
     await page.getByRole('button', { name: '月表示', exact: true }).click()
     await expect(seventh).toBeVisible()
     await page.getByRole('link', { name: 'シフト', exact: true }).click()
