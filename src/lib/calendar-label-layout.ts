@@ -39,27 +39,3 @@ export function trialMonthTitle(event: { title: string; clientFullName?: string 
   }
   return surname + '様'
 }
-
-// Use the rendered text bounds so that different Japanese fonts, including
-// iOS fallbacks, share one height. Only wide labels need horizontal fitting.
-export function fitCalendarLabels(grid: HTMLElement) {
-  const lines = Array.from(grid.querySelectorAll<HTMLElement>('[data-calendar-label-line], [data-calendar-overflow] > span'))
-  if (!lines.length) return
-  for (const line of lines) line.style.transform = ''
-  const range = document.createRange()
-  const measurements = lines.map(line => {
-    range.selectNodeContents(line)
-    const text = range.getBoundingClientRect()
-    const slot = line.parentElement!.getBoundingClientRect()
-    return {
-      line,
-      x: Math.min(1, Math.max(0, slot.width - 3) / Math.max(1, text.width)),
-      y: Math.min(1, Math.max(0, slot.height - 1) / Math.max(1, text.height)),
-      offset: (slot.top + slot.bottom - text.top - text.bottom) / 2,
-    }
-  })
-  const heightScale = Math.min(...measurements.map(item => item.y))
-  for (const { line, x, offset } of measurements) {
-    line.style.transform = `translateY(${offset * heightScale}px) scale(${x}, ${heightScale})`
-  }
-}

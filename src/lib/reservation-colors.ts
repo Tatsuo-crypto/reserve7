@@ -50,7 +50,7 @@ export const RESERVATION_CHIP_CLASSES: Record<ReservationVisualType, string> = {
   trial: 'bg-blue-200 text-blue-800 border border-blue-400',
   guest: 'bg-purple-200 text-purple-800 border border-purple-400',
   training: 'bg-green-200 text-green-800 border border-green-400',
-  blocked: 'bg-zinc-100 text-zinc-600 border border-zinc-300',
+  blocked: 'bg-zinc-300 text-zinc-900 border border-zinc-400',
 }
 
 /** 凡例のドットに当てるクラス(チップと同じ色合いで揃える)。 */
@@ -59,7 +59,7 @@ export const RESERVATION_LEGEND_CLASSES: Record<ReservationVisualType, string> =
   trial: 'border border-blue-400 bg-blue-200',
   guest: 'border border-purple-400 bg-purple-200',
   training: 'border border-green-400 bg-green-200',
-  blocked: 'border border-zinc-300 bg-zinc-100',
+  blocked: 'border border-zinc-400 bg-zinc-300',
 }
 
 export const RESERVATION_LEGEND_LABELS: Record<ReservationVisualType, string> = {
