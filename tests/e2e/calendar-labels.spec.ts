@@ -77,6 +77,7 @@ for (const width of [320, 375, 390, 460, 1280]) {
       }))
       expect(new Set(metrics.map(item => item.fontSize)).size).toBe(1)
       for (const metric of metrics) {
+        expect(Number.isInteger(metric.fontSize)).toBe(true)
         expect(metric.fontSize).toBeGreaterThanOrEqual(6)
         expect(metric.fontSize).toBeLessThanOrEqual(9.5)
         expect(metric.lines, metric.label || '').toHaveLength(1)
