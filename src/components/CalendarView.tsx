@@ -612,7 +612,7 @@ export default function CalendarView({ onViewModeChange, onBackToMonth, trainerT
                 <div
                   key={event.id}
                   data-calendar-reservation
-                  className={`mx-px min-w-0 px-px !border-0 flex items-center justify-center overflow-hidden rounded-[3px] font-normal leading-none ${colorClass}`}
+                  className={`mx-px min-w-0 px-[0.5px] !border-0 flex items-center justify-center overflow-hidden rounded-[3px] font-normal leading-none ${colorClass}`}
                   title={`${getReservationStore(event.calendarId)?.name || ''} ${resolveReservationType(event) === 'trial' ? '体験' : event.title} (${event.time})`}
                 >
                   <span data-calendar-label-line className="min-w-0 truncate leading-normal">{label}</span>

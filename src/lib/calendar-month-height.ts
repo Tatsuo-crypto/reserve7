@@ -14,7 +14,7 @@ export function calendarMonthLayout(available: number, weeks: number, cellWidth 
   const padding = cell < 94 ? 0 : 2
   const gap = cell < 66 ? 0 : 1
   const slot = Math.min(14, (cell - day - 2 * padding - (MAX_BOOKINGS - 1) * gap) / MAX_BOOKINGS)
-  // Budget the border, margins and padding before fitting a name plus 10/10.
+  // Budget 4px for border, margins and padding, and 1px for rounding.
   // Use whole pixels: some browsers round each glyph up at half-pixel sizes.
   const size = Math.min(9, slot / 1.45, (cellWidth - 5) / 5.6)
   const fontSize = Math.max(6, Math.floor(size))

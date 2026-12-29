@@ -8,7 +8,7 @@ const examples = [...labels.map((label, index) => ({ label, day: 7 + index })), 
 
 test.use({ timezoneId: 'Asia/Tokyo', serviceWorkers: 'block', deviceScaleFactor: 2 })
 
-for (const width of [320, 375, 390, 460, 1280]) {
+for (const width of [320, 375, 389, 390, 460, 1280]) {
   for (const personal of [false, true]) {
     test(`three-character surnames and double-digit counts fit at ${width}px (${personal ? 'trainer' : 'admin'})`, async ({ page }, testInfo) => {
       await page.setViewportSize({ width, height: 900 })
@@ -71,7 +71,7 @@ for (const width of [320, 375, 390, 460, 1280]) {
           const textBounds = text.getBoundingClientRect()
           const middle = (textBounds.top + textBounds.bottom) / 2
           const singleLine = Array.from(text.getClientRects()).every(rect => rect.top < middle && middle < rect.bottom)
-          return { transform: getComputedStyle(line).transform, top: textBounds.top, bottom: textBounds.bottom, left: textBounds.left, right: textBounds.right, center: (textBounds.left + textBounds.right) / 2, singleLine }
+          return { transform: getComputedStyle(line).transform, fits: line.scrollWidth <= line.clientWidth, top: textBounds.top, bottom: textBounds.bottom, left: textBounds.left, right: textBounds.right, center: (textBounds.left + textBounds.right) / 2, singleLine }
         })
         return { label: element.textContent, top: bounds.top, fontSize: parseFloat(style.fontSize), left: bounds.left, right: bounds.right, bottom: bounds.bottom, dayBottom: element.parentElement!.parentElement!.getBoundingClientRect().bottom, leftPadding: parseFloat(style.paddingLeft), rightPadding: parseFloat(style.paddingRight), center: (bounds.left + bounds.right) / 2, lines }
       }))
@@ -83,6 +83,7 @@ for (const width of [320, 375, 390, 460, 1280]) {
         expect(metric.lines, metric.label || '').toHaveLength(1)
         for (const line of metric.lines) {
           expect(line.transform, metric.label || '').toBe('none')
+          expect(line.fits, metric.label || '').toBe(true)
           expect(line.top, metric.label || '').toBeGreaterThanOrEqual(metric.top - 0.1)
           expect(line.bottom, metric.label || '').toBeLessThanOrEqual(metric.bottom + 0.1)
           expect(line.singleLine, metric.label || '').toBe(true)
