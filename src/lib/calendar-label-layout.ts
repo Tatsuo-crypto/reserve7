@@ -18,6 +18,21 @@ const words = typeof Intl.Segmenter === 'function'
   ? new Intl.Segmenter('ja', { granularity: 'word' })
   : null
 
+export function reservationSurname(fullName: string): string {
+  const name = fullName.trim()
+  const first = name.split(/\s+/)[0]
+  if (first !== name || name.length < 4 || !/^[一-龯々]+$/.test(name) || !words) return first
+  const parts = Array.from(words.segment(name))
+  return parts.length === 2 && parts[0].segment.length >= 2 ? parts[0].segment : name
+}
+
+export function memberReservationTitle(title: string, plan?: string): string {
+  const counted = title.match(/^(.+?)(\d+\/\d+)$/)
+  if (!counted) return title
+  const surname = reservationSurname(counted[1])
+  return plan === '都度' ? surname : surname + counted[2]
+}
+
 // Keep the full booking title in the day view. Older bookings may have no
 // separator between family and given names, or only a placeholder client.
 export function trialMonthTitle(event: { title: string; clientFullName?: string }): string | undefined {

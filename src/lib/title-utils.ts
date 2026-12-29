@@ -1,6 +1,8 @@
 import { supabaseAdmin } from './supabase'
 import { readManualPlan } from './monthly-membership'
 import { createGoogleCalendarService } from './google-calendar'
+import { reservationSurname } from './calendar-label-layout'
+import { japanDate, monthBounds } from './membership-ledger'
 
 async function updateCalendarTitle(service: NonNullable<ReturnType<typeof createGoogleCalendarService>>, reservation: any, title: string, client: any) {
   let trainerCalendarEmail: string | null = null
@@ -52,9 +54,7 @@ function monthStartJST(year: number, month: number): Date {
 }
 
 function jstMonthKey(value: string | Date): string {
-  const date = new Date(value)
-  date.setHours(date.getHours() + 9)
-  return `${date.getUTCFullYear()}-${String(date.getUTCMonth()).padStart(2, '0')}`
+  return japanDate(new Date(value)).slice(0, 7)
 }
 
 /**
@@ -116,7 +116,7 @@ async function getMonthlyPersonalAllowance(clientId: string, year: number, month
       (!record.end_date || record.end_date >= monthStart)
     )
 
-    if (!history || history.status !== 'active' || usesCumulativeCount(history.plan || '')) return 0
+    if (!history?.plan || history.plan === '未契約' || history.status !== 'active' || usesCumulativeCount(history.plan)) return 0
     return getPlanMaxCount(history.plan || '')
   }
 
@@ -138,7 +138,7 @@ async function getMonthlyPersonalAllowance(clientId: string, year: number, month
  * This ensures proper chronological numbering when reservations are added out of order
  * Also updates Google Calendar events if they exist
  */
-export async function updateMonthlyTitles(clientId: string, year: number, month: number) {
+export async function updateMonthlyTitles(clientId: string, year: number, month: number, syncCalendar = true) {
   try {
     // Get all reservations for this client in the specified month, ordered by start_time
     const { data: reservations, error } = await supabaseAdmin
@@ -176,7 +176,7 @@ export async function updateMonthlyTitles(clientId: string, year: number, month:
     // Get client information directly from users table
     const { data: clientData, error: clientError } = await supabaseAdmin
       .from('users')
-      .select('full_name, plan')
+      .select('full_name, plan, billing_start_month')
       .eq('id', clientId)
       .single()
 
@@ -188,17 +188,25 @@ export async function updateMonthlyTitles(clientId: string, year: number, month:
     }
 
     // Extract last name for title
-    const lastName = extractLastName(clientName)
+    const lastName = reservationSurname(clientName)
 
-    // Determine plan max count for this client (fallback safe)
-    const plan = (clientData as any)?.plan || ''
+    const bounds = monthBounds(`${year}-${String(month + 1).padStart(2, '0')}`)
+    if (clientData?.billing_start_month && clientData.billing_start_month > bounds.end) return true
+    const { data: contract, error: contractError } = await supabaseAdmin
+      .from('membership_history').select('plan')
+      .eq('user_id', clientId).eq('status', 'active').neq('plan', '未契約')
+      .lte('start_date', bounds.end).or(`end_date.is.null,end_date.gte.${bounds.start}`)
+      .order('start_date', { ascending: false }).limit(1).maybeSingle()
+    if (contractError) throw contractError
+    const plan = contract?.plan || clientData?.plan || ''
+    if (plan === '未契約') return true
     const maxCount = getPlanMaxCount(plan)
     
     // Check if plan uses cumulative count
     const isCumulative = usesCumulativeCount(plan)
 
     // Initialize Google Calendar service
-    const calendarService = createGoogleCalendarService()
+    const calendarService = syncCalendar ? createGoogleCalendarService() : null
     const monthlyAllowance = isCumulative
       ? maxCount
       : await getMonthlyPersonalAllowance(clientId, year, month, maxCount)
@@ -259,19 +267,20 @@ export async function updateMonthlyTitles(clientId: string, year: number, month:
         }
       } else {
         // Calendar not configured or no event yet: DB-only title update.
-        await supabaseAdmin
+        const { error: updateError } = await supabaseAdmin
           .from('reservations')
           .update({ title: newTitle })
           .eq('id', reservation.id)
-        return false
+        if (updateError) throw updateError
+        return true
       }
     })
 
     // Execute all updates
-    await Promise.all(updates)
+    const results = await Promise.all(updates)
     
     console.log(`Updated ${reservations.length} reservation titles (DB + Calendar) for client ${clientId} in ${year}/${month + 1}`)
-    return true
+    return results.every(Boolean)
   } catch (error) {
     console.error('Error updating monthly titles:', error)
     return false
@@ -314,13 +323,6 @@ export function usesCumulativeCount(plan: string): boolean {
  * Extract last name (surname) from full name
  * Handles both half-width and full-width spaces
  */
-function extractLastName(fullName: string): string {
-  if (!fullName) return ''
-  // Split by half-width or full-width space
-  const nameParts = fullName.split(/\s|　/)
-  return nameParts[0] || fullName
-}
-
 /** Build a member-facing label from the existing monthly reservation suffix. */
 export function getPersonalSessionNotificationLabel(title?: string | null): string | null {
   const match = title?.match(/(\d+)\/(\d+)$/)
@@ -344,8 +346,8 @@ export async function generateReservationTitle(
     .from('membership_history')
     .select('plan')
     .eq('user_id', clientId)
-    .lte('start_date', startDateTime.toISOString().split('T')[0])
-    .or(`end_date.is.null,end_date.gte.${startDateTime.toISOString().split('T')[0]}`)
+    .lte('start_date', japanDate(startDateTime))
+    .or(`end_date.is.null,end_date.gte.${japanDate(startDateTime)}`)
     .order('start_date', { ascending: false })
     .limit(1)
     .maybeSingle()
@@ -361,7 +363,7 @@ export async function generateReservationTitle(
   }
   const maxCount = getPlanMaxCount(plan)
   const isCumulative = usesCumulativeCount(plan)
-  const lastName = extractLastName(clientName)
+  const lastName = reservationSurname(clientName)
 
   if (isCumulative) {
     // Diet/Counseling: cumulative count across all time
@@ -458,7 +460,7 @@ export async function updateAllTitles(clientId: string) {
       ? (reservations[0] as any).users[0]
       : (reservations[0] as any).users
     const clientName = userRel?.full_name || 'Unknown'
-    const lastName = extractLastName(clientName)
+    const lastName = reservationSurname(clientName)
     const plan = userRel?.plan || ''
     const maxCount = getPlanMaxCount(plan)
     

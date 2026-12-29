@@ -36,6 +36,8 @@ export async function GET(request: NextRequest, { params }: { params: { id: stri
     const today = japanDate()
     const currentMonth = today.slice(0, 7)
     const current = contractAtDate(member, history, today)
+    const firstPlan = history.find(row => row.status === 'active' && row.plan
+      && !['未契約', '都度', '体験'].includes(row.plan) && row.monthly_fee != null)
     const firstMonth = (member.billing_start_month || history[0]?.start_date || member.created_at).slice(0, 7)
     const lastMonth = [currentMonth, ...history.flatMap(row => [row.start_date.slice(0, 7), row.end_date?.slice(0, 7) || currentMonth]), ...sales.map(row => (row.target_date || row.payment_date || today).slice(0, 7))].sort().pop()!
     const timeline = []
@@ -65,6 +67,7 @@ export async function GET(request: NextRequest, { params }: { params: { id: stri
     const suggestions = Object.fromEntries(await Promise.all(stores.map(suggestionsForStore)))
     return createSuccessResponse({
       member: { id: member.id, fullName: member.full_name, storeId: current.store_id, plan: current.plan, monthlyFee: current.monthly_fee, status: current.status, pricing: current.status === 'active' ? recordedMonthlyPricing(current.contract) : null },
+      contractStart: firstPlan ? { date: firstPlan.start_date, earliestMonth: japanDate(new Date(member.created_at)).slice(0, 7) } : null,
       suggestions,
       payments: timeline.reverse(),
     })

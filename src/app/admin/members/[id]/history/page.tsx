@@ -8,6 +8,8 @@ import type { MonthlyPlanPricing, PlanSuggestions } from '@/lib/monthly-membersh
 import Icon from '@/components/ui/icons'
 import Button from '@/components/ui/Button'
 import PlanEditor, { type PaymentItem } from './PlanEditor'
+import ContractStartEditor from './ContractStartEditor'
+import { formatContractMonth } from '@/lib/monthly-membership'
 
 interface MemberDetail {
   id: string
@@ -23,6 +25,7 @@ interface HistoryData {
   member: MemberDetail
   payments: PaymentItem[]
   suggestions?: Record<string, PlanSuggestions>
+  contractStart?: { date: string; earliestMonth: string } | null
 }
 
 function monthItem({ member, payments }: HistoryData, month: string, add = false): PaymentItem {
@@ -52,8 +55,10 @@ export default function MemberHistoryPage({ params }: { params: { id: string } }
   const currentMonth = japanDate().slice(0, 7)
   const [history, setHistory] = useState<HistoryData | null>(null)
   const [error, setError] = useState('')
+  const [notice, setNotice] = useState('')
   const [registering, setRegistering] = useState(false)
   const [editingItem, setEditingItem] = useState<PaymentItem | null>(null)
+  const [editingStart, setEditingStart] = useState(false)
   const member = history?.member
   const payments = history?.payments ?? []
   const loading = !history && !error
@@ -118,6 +123,18 @@ export default function MemberHistoryPage({ params }: { params: { id: string } }
           </div>
         </div>
 
+        {history?.contractStart && (
+          <div className="mb-3 flex items-center justify-between gap-3 rounded-2xl border border-border-subtle bg-surface-raised px-4 py-2">
+            <div>
+              <span className="block text-xs text-text-muted">契約開始月</span>
+              <span className="text-sm font-semibold tabular-nums">{formatContractMonth(history.contractStart.date.slice(0, 7))}</span>
+            </div>
+            <Button type="button" variant="secondary" size="sm" className="min-h-11 shrink-0"
+              onClick={() => setEditingStart(true)}>開始月を変更</Button>
+          </div>
+        )}
+        {notice && <p role="status" className="mb-3 text-sm text-text-secondary">{notice}</p>}
+
         {/* Monthly Plan/Payment Settings */}
         <div className="bg-surface-raised rounded-2xl shadow-sm border border-border-subtle overflow-hidden mb-10">
           <div className="px-4 py-4 border-b border-border-subtle flex items-center justify-between">
@@ -180,8 +197,8 @@ export default function MemberHistoryPage({ params }: { params: { id: string } }
                             </div>
                           </td>
                           <td className="px-1 sm:px-4 py-4">
-                            <div className="break-all text-sm font-normal text-text-secondary" title={p.plan || ''}>
-                              {p.plan ? <>{p.plan}{p.pricing && <span className="block sm:inline text-xs sm:text-sm whitespace-nowrap">・{p.pricing.discountPercent}%引き</span>}</> : <span className="text-text-muted font-normal italic">未設定</span>}
+                            <div className="break-words text-sm font-normal text-text-secondary" title={p.plan || ''}>
+                              {p.plan ? <>{p.plan}{p.pricing && <span className="block sm:inline text-xs sm:text-sm">・{p.pricing.discountPercent}%引き</span>}</> : <span className="text-text-muted">未設定</span>}
                             </div>
                           </td>
                           <td className="px-1 sm:px-4 py-4">
@@ -200,14 +217,14 @@ export default function MemberHistoryPage({ params }: { params: { id: string } }
                               type="button"
                               variant="secondary"
                               size="sm"
-                              className={`text-xs font-normal uppercase tracking-widest px-2 sm:px-3 py-2 rounded-2xl border transition-all ${
+                              className={`min-h-11 whitespace-nowrap text-xs font-normal px-2 sm:px-3 py-2 rounded-xl border transition-all ${
                                 isFutureMonth 
                                   ? 'bg-brand-500/15 text-brand-600 border-brand-500/20 hover:bg-brand-500/25'
                                   : 'bg-surface-raised text-brand-600 border-border-subtle hover:border-brand-500/30 hover:bg-brand-500/15'
                               }`}
                               onClick={() => setEditingItem(p)}
                             >
-                              {isFutureMonth ? '設定' : '編集'}
+                              編集
                             </Button>
                           </td>
                         </tr>
@@ -225,6 +242,15 @@ export default function MemberHistoryPage({ params }: { params: { id: string } }
             item={editingItem} currentMonth={currentMonth} registering={registering}
             suggestions={history?.suggestions?.[editingItem.storeId ?? member.storeId ?? '']}
             onMonth={openMonth} onCancel={() => closeEditor()} onSaved={() => closeEditor(true)} />
+        )}
+        {editingStart && history?.contractStart && (
+          <ContractStartEditor memberId={memberId} contractStart={history.contractStart} onClose={(saved, message) => {
+            setEditingStart(false)
+            if (saved) {
+              setNotice(message || '')
+              void loadHistory()
+            }
+          }} />
         )}
       </div>
     </div>

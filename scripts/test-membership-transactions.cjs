@@ -104,6 +104,26 @@ async function main() {
   await db.query('UPDATE users SET store_id=$2 WHERE id=$1',[triggerId,store])
   const moved = (await db.query("SELECT base_monthly_fee,discount_percent::float8 AS discount_percent,store_id FROM membership_history WHERE user_id=$1 AND start_date=(now() AT TIME ZONE 'Asia/Tokyo')::date",[triggerId])).rows[0]
   assert.deepEqual(moved,{base_monthly_fee:26620,discount_percent:10,store_id:store}, 'The existing eight-argument store-transfer trigger must retain pricing')
+
+  await db.exec(fs.readFileSync(path.join(__dirname, '../supabase/migrations/20261229122247_correct_first_monthly_plan_start.sql'), 'utf8'))
+  const correctionId = '00000000-0000-4000-8000-000000000004'
+  await db.query("INSERT INTO users(id,full_name,plan,monthly_fee,created_at) VALUES($1,'開始月テスト','未契約',0,'2026-12-28T12:00:00+09:00')", [correctionId])
+  const planLabel = '通常コース 月8回（10%引き）'
+  await db.query("SELECT save_member_contract($1,'2026-12-29','2026-12-31','active',$2,32670)", [correctionId, planLabel])
+  await db.query("SELECT save_member_contract($1,'2027-01-01',NULL,'active',$2,32670)", [correctionId, planLabel])
+  const correct = (from, to) => db.query("SELECT correct_first_monthly_plan_start($1,$2,$3,'start-test')::text AS start_date", [correctionId, from, to])
+  assert.equal((await correct('2026-12-29', '2027-01-01')).rows[0].start_date, '2027-01-01')
+  assert.deepEqual((await db.query('SELECT start_date::text, plan,monthly_fee FROM membership_history WHERE user_id=$1 ORDER BY start_date', [correctionId])).rows, [
+    { start_date: '2026-12-28', plan: '未契約', monthly_fee: 0 },
+    { start_date: '2026-12-29', plan: '未契約', monthly_fee: 0 },
+    { start_date: '2027-01-01', plan: planLabel, monthly_fee: 32670 },
+  ])
+  await assert.rejects(correct('2026-12-29', '2027-02-01'), /契約が変更されています/)
+  await db.query("INSERT INTO sales(user_id,type,amount,target_date,payment_date,status) VALUES($1,'monthly_fee',32670,'2027-01-01','2027-01-07','paid')", [correctionId])
+  await assert.rejects(correct('2027-01-01', '2027-02-01'), /入金・請求/)
+  assert.deepEqual((await db.query('SELECT billing_start_month::text FROM users WHERE id=$1', [correctionId])).rows[0], { billing_start_month: '2027-01-01' })
+  assert.equal((await correct('2027-01-01', '2026-12-01')).rows[0].start_date, '2026-12-28')
+  console.log('PASS: correcting first billing month preserves the plan and guards against recorded payments and stale edits')
   console.log('PASS: explicit discounts, custom fees, continuation, historical split, future pricing boundaries, legacy store transfers, received payments, validation and rollback')
   console.log('PASS: legacy normalization, registration, suspension, return, historical correction, payment preservation, rollback, overlap prevention, direct-write guard, concurrent saves and audit trail')
   await db.close()

@@ -123,7 +123,7 @@ export default function PlanEditor({ memberId, name, item, registering, currentM
         </header>
         <div className={registering ? '' : 'grid grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)] gap-2'}>
           <div>
-            <label htmlFor="monthly-plan-month" className="mb-1 block text-sm text-text-secondary">開始月</label>
+            <label htmlFor="monthly-plan-month" className="mb-1 block text-sm text-text-secondary">{registering ? '開始月' : '対象月'}</label>
             <input id="monthly-plan-month" type="month" value={month} className="block min-h-11 w-full min-w-0 rounded-xl border border-border-subtle bg-white px-3 py-2 text-base"
               onChange={event => {
                 const next = event.target.value

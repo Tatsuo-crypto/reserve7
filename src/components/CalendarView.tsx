@@ -8,7 +8,7 @@ import Icon from '@/components/ui/icons'
 import Button from '@/components/ui/Button'
 import { getReservationStore, RESERVATION_STORES } from '@/lib/reservation-store'
 import { reservationChipClass, resolveReservationType, RESERVATION_LEGEND_ORDER, RESERVATION_LEGEND_CLASSES, RESERVATION_LEGEND_LABELS } from '@/lib/reservation-colors'
-import { CALENDAR_LABEL_FONT_SIZE, trialMonthTitle } from '@/lib/calendar-label-layout'
+import { CALENDAR_LABEL_FONT_SIZE, memberReservationTitle, reservationSurname, trialMonthTitle } from '@/lib/calendar-label-layout'
 import { calendarMonthLayout, calendarVisibleBookings } from '@/lib/calendar-month-height'
 
 interface Reservation {
@@ -173,14 +173,6 @@ export default function CalendarView({ onViewModeChange, onBackToMonth, trainerT
 
   // Note: タイトルの採番はサーバ側で行うため、フロントでは変更しない
 
-  // 苗字のみを抽出（スペース区切りの最初の部分）
-  const extractLastName = useCallback((fullName: string) => {
-    if (!fullName) return ''
-    // 半角スペースまたは全角スペースで分割
-    const nameParts = fullName.split(/\s|　/)
-    return nameParts[0] || fullName
-  }, [])
-
   // タイトルから苗字と回数を抽出（例：「東條成美1/6」→「東條1/6」）
   const formatReservationTitle = useCallback(({ title, plan, clientFullName }: CalendarEvent) => {
     if (!title) return ''
@@ -189,26 +181,8 @@ export default function CalendarView({ onViewModeChange, onBackToMonth, trainerT
     const guestName = title.replace(/^ゲスト[\s\-－ー:：]*/, '').trim()
     if (guestName !== title && guestName) return guestName.replace(/\s+/g, ' ')
 
-    // 「予約不可」などの特殊なタイトルはそのまま返す
-    if (!title.match(/\d+\/\d+/)) return title
-
-    // 「名前X/Y」の形式から「苗字X/Y」を抽出
-    const match = title.match(/^(.+?)(\d+\/\d+)$/)
-    if (match) {
-      const fullName = match[1].trim()
-      const count = match[2]
-      const lastName = extractLastName(fullName)
-
-      // 都度会員の場合は回数を表示しない
-      if (plan === '都度') {
-        return lastName
-      }
-
-      return `${lastName}${count}`
-    }
-
-    return title
-  }, [extractLastName])
+    return memberReservationTitle(title, plan)
+  }, [])
 
   // Reset to month view when component mounts (e.g., after creating a reservation)
   useEffect(() => {
@@ -277,7 +251,7 @@ export default function CalendarView({ onViewModeChange, onBackToMonth, trainerT
           date: dateInJST,
           time: `${startTime} - ${endTime}`,
           type: isTraining ? 'training' : isBlocked ? 'blocked' : (isGuest ? 'guest' : 'reservation'),
-          clientName: isTraining ? '研修' : isBlocked ? '予約不可' : isTrial ? '体験' : (isGuest ? 'Guest' : extractLastName(reservation.client.fullName)),
+          clientName: isTraining ? '研修' : isBlocked ? '予約不可' : isTrial ? '体験' : (isGuest ? 'Guest' : reservationSurname(reservation.client.fullName || '')),
           clientFullName: reservation.client.fullName,
           plan: reservation.client.plan,
           notes: reservation.memo || reservation.notes || '',
@@ -290,7 +264,7 @@ export default function CalendarView({ onViewModeChange, onBackToMonth, trainerT
     } else {
       setEvents([])
     }
-  }, [extractLastName])
+  }, [])
 
   const fetchReservationsData = useCallback(async (force = false) => {
     try {

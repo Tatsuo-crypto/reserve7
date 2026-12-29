@@ -2,12 +2,61 @@ import { test, expect, type Page } from '@playwright/test'
 import { contractStartDate, discountedMonthlyFee, manualPlanSchema, monthlyPlanChangeSchema, planFields, planSuggestions, readManualPlan, recordedMonthlyPricing } from '../../src/lib/monthly-membership'
 import { monthlyContract } from '../../src/lib/membership-ledger'
 import { applyCurrentMembership } from '../../src/lib/membership-utils'
+import { memberReservationTitle } from '../../src/lib/calendar-label-layout'
 
 const MUSASHISAKAI_STORE_ID = '43296d78-13f3-4061-8d75-d38dfe907a5d'
 
 test.use({ timezoneId: 'Asia/Tokyo', serviceWorkers: 'block' })
 
 const baseChange = { month: '2026-10', plan: '月4回', monthlyFee: 26400, status: 'active' as const }
+test('numbered calendar titles use the family name with or without a name separator', () => {
+  expect(memberReservationTitle('山田太郎1/8')).toBe('山田1/8')
+  expect(memberReservationTitle('山田　太郎1/8')).toBe('山田1/8')
+  expect(memberReservationTitle('山田1/8')).toBe('山田1/8')
+  expect(memberReservationTitle('予約不可')).toBe('予約不可')
+})
+
+test('on a phone the contract start has a distinct editor and reloads after correction', async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 812 })
+  await page.clock.setFixedTime(new Date('2026-12-29T12:00:00+09:00'))
+  let startDate = '2026-12-29'
+  const payments = [
+    { month: '2027-01', plan: '月8回', expectedAmount: 32670, actualAmount: null, status: 'future', membershipStatus: 'active' },
+    { month: '2026-12', plan: '月8回', expectedAmount: 32670, actualAmount: null, status: 'unpaid', membershipStatus: 'active' },
+  ]
+  await page.route('**/api/**', async route => {
+    const path = new URL(route.request().url()).pathname
+    if (path === '/api/auth/session') {
+      return route.fulfill({ json: { user: { id: 'admin-demo', role: 'ADMIN', email: 'admin@example.test' }, expires: '2099-01-01' } })
+    }
+    if (path.endsWith('/payments')) {
+      return route.fulfill({ json: { data: {
+        member: { id: 'contract-preview', fullName: '確認用 会員' },
+        payments: payments.filter(row => row.month >= startDate.slice(0, 7)),
+        contractStart: { date: startDate, earliestMonth: '2026-12' },
+      } } })
+    }
+    if (path.endsWith('/monthly-plan')) {
+      expect(route.request().method()).toBe('PATCH')
+      expect(route.request().postDataJSON()).toEqual({ expectedStart: '2026-12-29', month: '2027-01' })
+      startDate = '2027-01-01'
+      return route.fulfill({ json: { data: { startDate, reservationTitlesRefreshed: true } } })
+    }
+    return route.fulfill({ json: { data: [] } })
+  })
+  await page.goto('/admin/members/contract-preview/history')
+  await page.getByRole('button', { name: '開始月を変更' }).click()
+  const editor = page.getByRole('dialog', { name: '契約開始月の変更' })
+  await expect(editor.getByRole('button', { name: '変更を保存' })).toBeDisabled()
+  await editor.getByRole('button', { name: '開始月', exact: true }).click()
+  await page.getByRole('dialog', { name: '開始月', exact: true }).getByRole('button', { name: '2027年1月', exact: true }).click()
+  await expect(editor.getByText('2026年12月 → 2027年1月')).toBeVisible()
+  if (process.env.CONTRACT_START_SCREENSHOT) await page.screenshot({ path: process.env.CONTRACT_START_SCREENSHOT })
+  await editor.getByRole('button', { name: '変更を保存' }).click()
+  await expect(page.getByRole('row').filter({ hasText: /2026年\s*12月/ })).toHaveCount(0)
+  await expect(page.getByRole('row').filter({ hasText: /2027年\s*1月/ }).getByRole('button', { name: '編集' })).toBeVisible()
+})
+
 test('contract validation rejects missing amounts and empty or inconsistent plans', () => {
   for (const monthlyFee of [undefined, null, '', '26400', -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY]) {
     expect(monthlyPlanChangeSchema.safeParse({ ...baseChange, monthlyFee }).success).toBe(false)

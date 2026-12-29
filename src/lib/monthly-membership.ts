@@ -2,6 +2,11 @@ import { z } from 'zod'
 
 export const monthlyCounts = ['2', '4', '6', '8'] as const
 
+export function formatContractMonth(month: string) {
+  const [year, number] = month.split('-')
+  return `${year}年${Number(number)}月`
+}
+
 // Store the human-readable label on the contract itself. Payment memos are
 // month-specific and must never supply shared suggestions or billing details.
 const manualPlanPattern = /^(.+?) 月([2468])回（(.+)）$/
