@@ -44,6 +44,11 @@ for (const width of [320, 390, 1280]) {
     await expect(trial).not.toHaveAttribute('title', /架空|さくら/)
     const longLabel = eighth.locator('[data-calendar-label-line]').nth(2)
     await expect(longLabel).toHaveCSS('white-space', 'nowrap')
+    await expect(longLabel).toHaveCSS('transform', 'none')
+    await expect(longLabel).toHaveCSS('text-overflow', 'ellipsis')
+    const blocked = ninth.locator('[data-calendar-reservation]').last()
+    await expect(blocked).toHaveCSS('background-color', 'rgb(212, 212, 216)')
+    await expect(blocked).toHaveCSS('color', 'rgb(24, 24, 27)')
     expect(await longLabel.evaluate(line => {
       const slot = line.parentElement!.getBoundingClientRect()
       const text = line.getBoundingClientRect()
@@ -137,7 +142,7 @@ for (const engine of ['chromium', 'webkit'] as const) {
           const range = document.createRange()
           range.selectNodeContents(line)
           const text = range.getBoundingClientRect()
-          const fits = text.left >= bounds.left && text.right <= bounds.right &&
+          const fits = getComputedStyle(line).transform === 'none' && text.left >= bounds.left && text.right <= bounds.right &&
             text.top >= bounds.top - 0.1 && text.bottom <= bounds.bottom + 0.1
           return fits ? [] : [{ label: line.textContent, bounds: bounds.toJSON(), text: text.toJSON() }]
         }))).toEqual([])

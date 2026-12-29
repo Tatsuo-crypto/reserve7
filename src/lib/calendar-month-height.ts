@@ -9,11 +9,14 @@ export function calendarVisibleBookings(total: number) {
 export function calendarMonthLayout(available: number, weeks: number, cellWidth = Infinity) {
   const height = Math.max(Math.floor(available), 1 + 41 * weeks)
   const cell = Math.floor((height - 1) / weeks) - 1
-  const day = cell < 48 ? 10 : cell < 68 ? 12 : 16
-  const padding = cell < 68 ? 0 : 2
-  const gap = cell < 51 ? 0 : 1
-  const slot = Math.min(13, (cell - day - 2 * padding - (MAX_BOOKINGS - 1) * gap) / MAX_BOOKINGS)
-  // One size for the whole month, with room above and below Japanese glyphs.
-  const fontSize = Math.max(6, Math.floor(Math.min(9, slot * 0.75, (cellWidth - 5) / 5) * 2) / 2)
+  // Give compact six-week months more room for bookings before adding padding.
+  const day = cell < 47 ? 10 : cell < 90 ? 12 : 16
+  const padding = cell < 94 ? 0 : 2
+  const gap = cell < 66 ? 0 : 1
+  const slot = Math.min(14, (cell - day - 2 * padding - (MAX_BOOKINGS - 1) * gap) / MAX_BOOKINGS)
+  // A three-character name plus 10/10 is ~5.62em in Noto Sans JP.
+  // Keep one native font size for every row, with no scaling of the glyphs.
+  const size = Math.min(9, slot / 1.45, (cellWidth - 4.5) / 5.62)
+  const fontSize = Math.max(6, Math.floor(size * 2) / 2)
   return { height, day, padding, gap, slot, fontSize }
 }

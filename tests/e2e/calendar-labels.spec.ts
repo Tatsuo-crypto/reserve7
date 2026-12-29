@@ -48,7 +48,7 @@ for (const width of [320, 375, 390, 460, 1280]) {
       await expect(page.locator('[data-calendar-date="2026-12-15"] [data-calendar-reservation]')).toHaveText('伊藤様')
       await expect(trial).not.toHaveAttribute('title', /架空|さくら/)
       await expect(trial).toHaveCSS('border-radius', '3px')
-      await expect(trial).toHaveCSS('height', '13px')
+      await expect(trial).toHaveCSS('height', '14px')
       if (width === 320) {
         const longLabel = chips.filter({ hasText: '長谷川10/10' }).first()
         await expect(longLabel.locator('[data-calendar-label-line]')).toHaveCount(1)
@@ -71,7 +71,7 @@ for (const width of [320, 375, 390, 460, 1280]) {
           const textBounds = text.getBoundingClientRect()
           const middle = (textBounds.top + textBounds.bottom) / 2
           const singleLine = Array.from(text.getClientRects()).every(rect => rect.top < middle && middle < rect.bottom)
-          return { top: textBounds.top, bottom: textBounds.bottom, left: textBounds.left, right: textBounds.right, center: (textBounds.left + textBounds.right) / 2, singleLine }
+          return { transform: getComputedStyle(line).transform, top: textBounds.top, bottom: textBounds.bottom, left: textBounds.left, right: textBounds.right, center: (textBounds.left + textBounds.right) / 2, singleLine }
         })
         return { label: element.textContent, top: bounds.top, fontSize: parseFloat(style.fontSize), left: bounds.left, right: bounds.right, bottom: bounds.bottom, dayBottom: element.parentElement!.parentElement!.getBoundingClientRect().bottom, leftPadding: parseFloat(style.paddingLeft), rightPadding: parseFloat(style.paddingRight), center: (bounds.left + bounds.right) / 2, lines }
       }))
@@ -81,6 +81,7 @@ for (const width of [320, 375, 390, 460, 1280]) {
         expect(metric.fontSize).toBeLessThanOrEqual(9.5)
         expect(metric.lines, metric.label || '').toHaveLength(1)
         for (const line of metric.lines) {
+          expect(line.transform, metric.label || '').toBe('none')
           expect(line.top, metric.label || '').toBeGreaterThanOrEqual(metric.top - 0.1)
           expect(line.bottom, metric.label || '').toBeLessThanOrEqual(metric.bottom + 0.1)
           expect(line.singleLine, metric.label || '').toBe(true)

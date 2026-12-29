@@ -8,7 +8,7 @@ import Icon from '@/components/ui/icons'
 import Button from '@/components/ui/Button'
 import { getReservationStore, RESERVATION_STORES } from '@/lib/reservation-store'
 import { reservationChipClass, resolveReservationType, RESERVATION_LEGEND_ORDER, RESERVATION_LEGEND_CLASSES, RESERVATION_LEGEND_LABELS } from '@/lib/reservation-colors'
-import { fitCalendarLabels, CALENDAR_LABEL_FONT_SIZE, trialMonthTitle } from '@/lib/calendar-label-layout'
+import { CALENDAR_LABEL_FONT_SIZE, trialMonthTitle } from '@/lib/calendar-label-layout'
 import { calendarMonthLayout, calendarVisibleBookings } from '@/lib/calendar-month-height'
 
 interface Reservation {
@@ -434,7 +434,6 @@ export default function CalendarView({ onViewModeChange, onBackToMonth, trainerT
 
   // Measure the space above the floating navigation once for the entire month.
   useLayoutEffect(() => {
-    const BREATHING = 6
     let cancelled = false
     let previousWidth = 0
 
@@ -455,7 +454,7 @@ export default function CalendarView({ onViewModeChange, onBackToMonth, trainerT
         ? legendRef.current.getBoundingClientRect().top - grid.getBoundingClientRect().bottom
         : 0
 
-      const available = viewportHeight - gridTop - legendGap - legendH - navH - BREATHING
+      const available = viewportHeight - gridTop - legendGap - legendH - navH - (viewportHeight <= 540 ? 2 : 6)
       setMonthLayout(calendarMonthLayout(available, gridRowCount, cellWidth))
     }
 
@@ -496,10 +495,6 @@ export default function CalendarView({ onViewModeChange, onBackToMonth, trainerT
       document.removeEventListener('animationend', afterAnimation)
     }
   }, [events, gridRowCount, viewMode, loading, currentDate, getFirstDayOfMonth])
-
-  useLayoutEffect(() => {
-    if (gridRef.current) fitCalendarLabels(gridRef.current)
-  }, [monthLayout, events, viewMode, loading, currentDate, weekStartsOn])
 
   const eventsByDate = useMemo(() => {
     const grouped = new Map<string, CalendarEvent[]>()
@@ -601,7 +596,13 @@ export default function CalendarView({ onViewModeChange, onBackToMonth, trainerT
               {day}
             </div>
           </div>
-          <div className="grid min-h-0" style={{ gridAutoRows: monthLayout.slot + 'px', rowGap: monthLayout.gap }}>
+          <div className="grid min-h-0 grid-cols-1" style={{
+            fontSize: monthLayout.fontSize,
+            // The system face has shorter line metrics on compact phone screens.
+            fontFamily: monthLayout.slot < 9 ? '-apple-system, BlinkMacSystemFont, system-ui, sans-serif' : undefined,
+            gridAutoRows: monthLayout.slot + 'px',
+            rowGap: monthLayout.gap,
+          }}>
             {visibleEvents.map(event => {
               // BD-1: 配色は src/lib/reservation-colors.ts に集約(タイムラインと凡例で共通)
               const colorClass = reservationChipClass(event)
@@ -612,16 +613,15 @@ export default function CalendarView({ onViewModeChange, onBackToMonth, trainerT
                   key={event.id}
                   data-calendar-reservation
                   className={`mx-px min-w-0 px-px !border-0 flex items-center justify-center overflow-hidden rounded-[3px] font-normal leading-none ${colorClass}`}
-                  style={{ fontSize: monthLayout.fontSize }}
                   title={`${getReservationStore(event.calendarId)?.name || ''} ${resolveReservationType(event) === 'trial' ? '体験' : event.title} (${event.time})`}
                 >
-                  <span data-calendar-label-line className="flex-none whitespace-nowrap leading-normal">{label}</span>
+                  <span data-calendar-label-line className="min-w-0 truncate leading-normal">{label}</span>
                 </div>
               )
             })}
             {hiddenEventCount > 0 && (
-              <div data-calendar-overflow style={{ fontSize: monthLayout.fontSize }} className="min-w-0 flex items-center justify-center leading-none font-semibold text-text-secondary">
-                <span className="flex-none whitespace-nowrap leading-normal">+{hiddenEventCount}</span>
+              <div data-calendar-overflow className="min-w-0 flex items-center justify-center leading-none font-semibold text-text-secondary">
+                <span className="min-w-0 truncate leading-normal">+{hiddenEventCount}</span>
               </div>
             )}
           </div>
@@ -697,7 +697,7 @@ export default function CalendarView({ onViewModeChange, onBackToMonth, trainerT
       <div className="bg-surface-raised">
         {/* Month Navigation */}
         <div className="px-2" data-calendar-toolbar>
-          <div className="relative flex h-11 items-center justify-center">
+          <div className="relative flex h-11 items-center justify-center [@media(max-height:540px)]:h-8 [@media(max-height:540px)]:[&>button]:h-full">
             <Button
               type="button"
               unstyled
@@ -744,7 +744,7 @@ export default function CalendarView({ onViewModeChange, onBackToMonth, trainerT
               {/* Days of week header (no divider line) */}
               <div className="grid grid-cols-7">
                 {weekdayLabels.map((day, index) => (
-                  <div key={day} className={`py-1 text-center text-[10px] font-normal [@media(max-height:540px)]:py-0 ${index === 5 ? 'text-brand-500' : index === 6 ? 'text-brand-500' : 'text-text-secondary'
+                  <div key={day} className={`py-1 text-center text-[10px] font-normal [@media(max-height:540px)]:py-0 [@media(max-height:540px)]:leading-[12px] ${index === 5 ? 'text-brand-500' : index === 6 ? 'text-brand-500' : 'text-text-secondary'
                     }`}>
                     {day}
                   </div>
@@ -769,7 +769,7 @@ export default function CalendarView({ onViewModeChange, onBackToMonth, trainerT
 
         {/* Legend: 高さを実測してグリッドの取り分から差し引く(BF-1)。下部ナビの裏に隠れない。 */}
         <div ref={legendRef} data-calendar-legend className="px-3 py-1.5 [@media(max-height:540px)]:py-0">
-          <div className="flex flex-wrap items-center justify-center gap-x-2.5 gap-y-1 font-normal" style={{ fontSize: CALENDAR_LABEL_FONT_SIZE }}>
+          <div className="flex flex-wrap items-center justify-center gap-x-2.5 gap-y-1 font-normal [@media(max-height:540px)]:leading-[12px]" style={{ fontSize: CALENDAR_LABEL_FONT_SIZE }}>
             {RESERVATION_STORES.map(store => (
               <div key={store.id} className="flex shrink-0 items-center gap-1 whitespace-nowrap">
                 <div className={`h-2 w-2 shrink-0 rounded-full ${store.dotClass}`}></div>
